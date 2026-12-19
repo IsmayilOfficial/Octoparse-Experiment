@@ -47,11 +47,13 @@ export function StringsView({ files, selectedFileId, onSelectFileId }: StringsVi
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">Printable ASCII Scan</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Printable ASCII Scan
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             ASCII Strings Extractor
           </h1>
-          <p className="mt-1.5 max-w-2xl text-sm text-slate-600">
+          <p className="mt-1.5 max-w-2xl text-sm text-slate-600 dark:text-slate-400">
             Scans raw bytes for contiguous printable ASCII runs (0x20–0x7E). In encrypted files,
             short coincidental sequences appear uniformly without readable keywords or URLs.
           </p>
@@ -60,7 +62,7 @@ export function StringsView({ files, selectedFileId, onSelectFileId }: StringsVi
           type="button"
           onClick={exportCsv}
           disabled={filteredRuns.length === 0}
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
         >
           <Download className="h-4 w-4" />
           Export CSV
@@ -68,17 +70,20 @@ export function StringsView({ files, selectedFileId, onSelectFileId }: StringsVi
       </div>
 
       {/* Controls */}
-      <div className="flex flex-col gap-4 border border-slate-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-4 border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-2">
-            <label htmlFor="strings-file" className="text-xs font-medium text-slate-500">
+            <label
+              htmlFor="strings-file"
+              className="text-xs font-medium text-slate-500 dark:text-slate-400"
+            >
               File
             </label>
             <select
               id="strings-file"
               value={activeFile.id}
               onChange={(e) => onSelectFileId(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               {files.map((f) => (
                 <option key={f.id} value={f.id}>
@@ -89,8 +94,14 @@ export function StringsView({ files, selectedFileId, onSelectFileId }: StringsVi
           </div>
 
           <div className="flex items-center gap-2.5">
-            <label htmlFor="min-len" className="text-xs font-medium text-slate-500 whitespace-nowrap">
-              Min length: <span className="font-mono text-slate-900 tabular-nums">{minLength}</span>
+            <label
+              htmlFor="min-len"
+              className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap"
+            >
+              Min length:{' '}
+              <span className="font-mono text-slate-900 tabular-nums dark:text-slate-100">
+                {minLength}
+              </span>
             </label>
             <input
               id="min-len"
@@ -99,7 +110,7 @@ export function StringsView({ files, selectedFileId, onSelectFileId }: StringsVi
               max={12}
               value={minLength}
               onChange={(e) => setMinLength(Number(e.target.value))}
-              className="w-28 accent-blue-700"
+              className="w-28 accent-blue-700 dark:accent-blue-500"
             />
           </div>
         </div>
@@ -112,46 +123,55 @@ export function StringsView({ files, selectedFileId, onSelectFileId }: StringsVi
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter sequences or offset…"
-              className="w-56 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+              className="w-56 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
             />
           </div>
-          <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
+          <span className="font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap dark:text-slate-400">
             {filteredRuns.length} found
           </span>
         </div>
       </div>
 
       {/* Results table */}
-      <section className="overflow-x-auto border border-slate-200 bg-white">
+      <section className="overflow-x-auto border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         {filteredRuns.length === 0 ? (
           <div className="px-6 py-12 text-center">
-            <p className="text-sm font-medium text-slate-800">No ASCII sequences found</p>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+              No ASCII sequences found
+            </p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Lower the minimum run length or clear your search filter.
             </p>
           </div>
         ) : (
           <table className="w-full min-w-[600px] border-collapse font-mono text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] font-medium text-slate-500">
+              <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
                 <th className="w-24 px-5 py-2.5">Offset</th>
                 <th className="w-20 px-4 py-2.5 text-right">Length</th>
                 <th className="px-4 py-2.5">ASCII Sequence</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {filteredRuns.slice(0, 200).map((run) => (
-                <tr key={`${run.offset}-${run.length}`} className="hover:bg-slate-50">
-                  <td className="px-5 py-2 text-slate-500">{run.offsetHex}</td>
-                  <td className="px-4 py-2 text-right text-slate-600">{run.length}</td>
-                  <td className="px-4 py-2 text-slate-900 break-all">{run.text}</td>
+                <tr
+                  key={`${run.offset}-${run.length}`}
+                  className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                >
+                  <td className="px-5 py-2 text-slate-500 dark:text-slate-400">{run.offsetHex}</td>
+                  <td className="px-4 py-2 text-right text-slate-600 dark:text-slate-300">
+                    {run.length}
+                  </td>
+                  <td className="px-4 py-2 text-slate-900 break-all dark:text-slate-100">
+                    {run.text}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
         {filteredRuns.length > 200 && (
-          <div className="border-t border-slate-200 px-5 py-2.5 text-xs text-slate-500">
+          <div className="border-t border-slate-200 px-5 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
             Showing the first 200 of {filteredRuns.length} runs. Export CSV to download all results.
           </div>
         )}
