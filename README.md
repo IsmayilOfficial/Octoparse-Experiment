@@ -1,6 +1,6 @@
 # Octoparse-Experiment — Binary Forensic Inspector
 
-A client-side binary forensic analysis workspace built around the imported `IsmayilOfficial/Octoparse-Experiment` repository. Because both `.otd` files are encrypted Octoparse Desktop task definitions with no runnable web source code, this tool provides browser-local inspection, entropy analysis, block diffing, cryptanalysis diagnostics, pattern scanning, reusable byte-range bookmarks, and multi-file comparison.
+A client-side binary forensic analysis workspace built around the imported `IsmayilOfficial/Octoparse-Experiment` repository. Because both `.otd` files are encrypted Octoparse Desktop task definitions with no runnable web source code, this tool provides browser-local inspection, synchronized 3-pane hex diffing, 2D byte digraph & Hilbert spatial maps, Kasiski repeating-key XOR analysis, entropy heatmaps, pattern scanning, reusable byte-range bookmarks, and multi-file comparison.
 
 All analysis runs locally in the browser with `localStorage` persistence—no backend or external uploads required.
 
@@ -9,9 +9,19 @@ All analysis runs locally in the browser with `localStorage` persistence—no ba
 ## Screenshots
 
 ### Overview & Checksums
-View file inventory, SHA-256 / CRC32 / Adler-32 checksums, Chi-square uniformity tests, saved offset annotations, saved byte ranges, forensic findings, and one-click HTML / Markdown / JSON report or workspace snapshot exports.
+View file inventory, SHA-256 / CRC32 / Adler-32 checksums, Chi-square uniformity tests, saved offset annotations, saved byte ranges, forensic findings, and one-click HTML / Markdown / JSON report or workspace snapshot exports (including saved byte range tables).
 
 ![Overview dashboard showing analyzed repository files, checksums, and export controls](docs/screenshots/overview.png)
+
+### Synchronized 3-Pane Hex Diff & XOR Delta
+Compare any File A / File B pair byte-by-byte with synchronized scrolling, live `A ⊕ B` XOR delta view, `Prev Diff` / `Next Diff` contiguous mismatch region jumps (highlighting the exact `0x00C0` boundary after the shared 192-byte prefix), and JSON diff export.
+
+![Synchronized 3-pane hex diff showing File A, File B, and A XOR B delta at the 0x00C0 divergence boundary](docs/screenshots/block-diff.png)
+
+### 2D Byte Digraph & Hilbert Space-Filling Map
+Visualize adjacent byte transitions (`b[i] → b[i+1]`) across a 256×256 thermal digraph (`Full`, `0–191`, or `192+` scope, with CSV export) alongside a 2D Hilbert space-filling map (`Byte Class`, `Byte Value`, or `Diff vs B`) that preserves spatial locality and jumps straight to Hex Inspector on click.
+
+![2D Byte Digraph and Hilbert Space-Filling Map showing uniform encrypted distribution](docs/screenshots/byte-maps.png)
 
 ### Hex Dump, Range Selection & Data Decoder
 Click-and-drag, `Shift + Click`, enter `Start`/`End`/`Length`, use `-16`/`-1`/`+1`/`+16` end nudges, or apply quick presets to inspect any byte slice. Highlighted slices compute live Shannon entropy, CRC32 (IEEE), Adler-32, SHA-256, Chi-square, unique/null/ASCII percentages, and can be copied, downloaded, or saved as reusable named range bookmarks.
@@ -23,13 +33,15 @@ Visualize per-block Shannon entropy, block match/divergence, and byte-delta magn
 
 ![Dark mode Entropy Heatmap and Sliding Window Entropy Chart comparing the two .otd files](docs/screenshots/heatmap-dark.png)
 
-### Cryptanalysis & Slice Lab
-Check block alignment (`mod 8/16/32`), ECB duplicate 16B/8B blocks, PKCS#7/zero-tail padding, Index of Coincidence, serial correlation, autocorrelation lags (1–32 bytes), and test single-byte XOR keys (with ranked ASCII candidates) or Base64 encoding/decoding on any slice.
+### Cryptanalysis, Kasiski & Repeating-Key XOR Lab
+Check block alignment (`mod 8/16/32`), ECB duplicate 16B/8B blocks, PKCS#7/zero-tail padding, Index of Coincidence, serial correlation, and autocorrelation lags (1–32 bytes), test single-byte XOR or Base64 transforms, and rank repeating XOR key lengths (2–24 bytes) via normalized Hamming distance, column IoC, and Kasiski trigram spacing.
 
 ![Cryptanalysis view with Index of Coincidence, autocorrelation lag chart, and XOR slice preview](docs/screenshots/cryptanalysis.png)
 
+![Kasiski Key-Length Estimator and Repeating-Key XOR tester showing Hamming distance, column IoC, and key recovery](docs/screenshots/cryptanalysis-kasiski.png)
+
 ### Multi-File Workspace & Arbitrary Pair Compare
-Drag and drop additional local `.otd` or binary files (up to 20 MB) to analyze them across every tab—Heatmap, Hex & Decoder, Cryptanalysis, Pattern Scanner, Block Diff, and ASCII Strings—and assign any two files as **File A** and **File B** for synchronized pair comparisons.
+Drag and drop additional local `.otd` or binary files (up to 20 MB) to analyze them across every tab—Heatmap, Byte Maps, Hex & Decoder, Cryptanalysis, Pattern Scanner, Block Diff, and ASCII Strings—and switch **File A** and **File B** globally from the sidebar or Upload & Compare tab.
 
 ![Upload & Compare workspace showing the active comparison pair and multi-file library](docs/screenshots/upload-compare.png)
 
@@ -52,12 +64,14 @@ Both original `.otd` files remain unmodified in the repository root and in `publ
 
 ## Key Features
 
-- **Multi-file workspace**: Upload local binary files and switch or compare any arbitrary File A / File B pair across Overview, Heatmap, Hex & Decoder, Cryptanalysis, Pattern Scanner, Block Diff, and ASCII Strings.
-- **Granular byte range selection & reusable bookmarks**: Select any slice via click-and-drag, `Shift + Click`, direct offset/length inputs, nudges, or presets, then save named ranges with their CRC32, Adler-32, and entropy stats.
+- **Multi-file workspace & global pair switcher**: Upload local binary files and switch or swap any arbitrary **File A / File B** pair right from the sidebar across Heatmap, Byte Maps, Hex & Decoder, Cryptanalysis, Pattern Scanner, Block Diff, and ASCII Strings.
+- **Synchronized 3-pane hex diff**: Compare File A, File B, and `A ⊕ B` XOR delta side-by-side with `Prev Diff` / `Next Diff` span navigation and JSON diff export.
+- **2D Byte Digraph & Hilbert Map**: Render 256×256 byte-pair transition density plots (with CSV export) and clickable Hilbert space-filling curves (`Byte Class`, `Byte Value`, `Diff vs B`).
+- **Kasiski & Repeating-Key XOR Lab**: Rank candidate key lengths (2–24 bytes) by normalized Hamming distance, column IoC, and Kasiski trigram spacing, recover candidate keys, and export transformed `.bin` slices.
+- **Granular byte range selection & reusable bookmarks**: Select any slice via click-and-drag, `Shift + Click`, direct offset/length inputs, nudges, or presets, then save named ranges with CRC32, Adler-32, and entropy stats.
 - **Pattern scanner**: Search files with built-in or custom `localStorage`-persisted hex masks (supporting `??` wildcards) and ASCII literals, with CSV export and one-click jump to Hex Inspector.
 - **Bookmarks drawer & `Cmd/Ctrl+K` quick jump**: Search and filter saved offset annotations and named byte ranges, jump straight to offsets (e.g., `0x00C0`), toggle theme, or trigger exports from the keyboard.
-- **Workspace snapshot import/export**: Save or restore annotations, named ranges, custom scanner rules, workflow schemas, theme preference, active comparison pair, and uploaded files (up to 256 KB embedded) as a single JSON snapshot.
-- **Report exports**: Export standalone HTML (with inline SVG histograms), Markdown, JSON, CSV (strings, sliding entropy, scanner matches), or raw binary slices.
+- **Workspace snapshot & forensic reports**: Import/export full JSON workspace snapshots, or export standalone HTML (with inline SVG histograms), Markdown, and JSON reports including saved offset annotations and saved byte range tables.
 - **Light & dark themes**: Persisted class-based theme toggle across all views.
 
 ---

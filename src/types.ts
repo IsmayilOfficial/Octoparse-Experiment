@@ -1,6 +1,7 @@
 export type NavSection =
   | 'overview'
   | 'heatmap'
+  | 'bytemap'
   | 'hex'
   | 'cryptanalysis'
   | 'scanner'

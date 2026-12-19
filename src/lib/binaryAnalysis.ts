@@ -5,6 +5,7 @@ import type {
   BlockStat,
   ChiSquareResult,
   OffsetAnnotation,
+  SavedRangeBookmark,
 } from '../types';
 
 export function toHex(value: number, pad = 2): string {
@@ -489,7 +490,8 @@ export function compareFilesByBlock(a: Uint8Array, b: Uint8Array): BlockDiffResu
 export function generateMarkdownReport(
   files: AnalyzedFile[],
   diff: BlockDiffResult | null,
-  annotations: OffsetAnnotation[]
+  annotations: OffsetAnnotation[],
+  savedRanges: SavedRangeBookmark[] = []
 ): string {
   const lines: string[] = [];
   lines.push('# Binary Forensic Report — Octoparse-Experiment');
@@ -535,6 +537,19 @@ export function generateMarkdownReport(
     }
     lines.push('');
   }
+  if (savedRanges.length > 0) {
+    lines.push('## Saved Byte Ranges');
+    lines.push('');
+    lines.push('| Name | File | Range | Size (B) | CRC32 | Adler-32 | Entropy | Category | Notes |');
+    lines.push('| --- | --- | --- | ---: | --- | --- | ---: | --- | --- |');
+    for (const r of savedRanges) {
+      const rangeHex = `\`0x${toHex(r.startOffset, 4)}–0x${toHex(r.endOffset, 4)}\``;
+      lines.push(
+        `| ${r.name} | \`${r.fileName}\` | ${rangeHex} | ${r.length} | \`${r.crc32}\` | \`${r.adler32}\` | ${r.entropy.toFixed(4)} | ${r.category} | ${(r.note || '—').replace(/\n/g, ' ')} |`
+      );
+    }
+    lines.push('');
+  }
   return lines.join('\n');
 }
 
@@ -576,7 +591,8 @@ function buildHistogramSvg(file: AnalyzedFile): string {
 export function generateHtmlReport(
   files: AnalyzedFile[],
   diff: BlockDiffResult | null,
-  annotations: OffsetAnnotation[]
+  annotations: OffsetAnnotation[],
+  savedRanges: SavedRangeBookmark[] = []
 ): string {
   const otdFiles = files.filter((f) => f.name.toLowerCase().endsWith('.otd'));
   const fileRows = files
@@ -623,6 +639,30 @@ export function generateHtmlReport(
           </tbody>
         </table>`;
 
+  const rangesHtml =
+    savedRanges.length === 0
+      ? '<p class="muted">No saved byte ranges were included in this report.</p>'
+      : `<table>
+          <thead><tr><th>Name</th><th>File</th><th>Range</th><th class="num">Size (B)</th><th>CRC32</th><th>Adler-32</th><th class="num">Entropy</th><th>Category</th><th>Notes</th></tr></thead>
+          <tbody>
+            ${savedRanges
+              .map(
+                (r) => `<tr>
+                  <td><strong>${escapeHtml(r.name)}</strong></td>
+                  <td class="mono">${escapeHtml(r.fileName)}</td>
+                  <td class="mono">0x${toHex(r.startOffset, 4)}–0x${toHex(r.endOffset, 4)}</td>
+                  <td class="num mono">${r.length.toLocaleString()}</td>
+                  <td class="mono">${escapeHtml(r.crc32)}</td>
+                  <td class="mono">${escapeHtml(r.adler32)}</td>
+                  <td class="num mono">${r.entropy.toFixed(4)}</td>
+                  <td>${escapeHtml(r.category)}</td>
+                  <td>${escapeHtml(r.note || '—')}</td>
+                </tr>`
+              )
+              .join('\n')}
+          </tbody>
+        </table>`;
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -661,7 +701,7 @@ export function generateHtmlReport(
     <div class="stat"><div class="stat-label">Analyzed Files</div><div class="stat-val">${files.length}</div></div>
     <div class="stat"><div class="stat-label">Shared .otd Prefix</div><div class="stat-val">${diff ? `${diff.commonPrefixBytes} B` : '—'}</div></div>
     <div class="stat"><div class="stat-label">Identical 16B Blocks</div><div class="stat-val">${diff ? `${diff.totalIdenticalBlocks16}/${diff.maxBlocks16}` : '—'}</div></div>
-    <div class="stat"><div class="stat-label">Saved Annotations</div><div class="stat-val">${annotations.length}</div></div>
+    <div class="stat"><div class="stat-label">Notes / Byte Ranges</div><div class="stat-val">${annotations.length} / ${savedRanges.length}</div></div>
   </div>
   <h2>File Checksums &amp; Entropy</h2>
   <table>
@@ -670,8 +710,10 @@ export function generateHtmlReport(
   </table>
   <h2>Byte-Value Distributions (Uniform baseline = 6.25%)</h2>
   <div class="charts">${chartsHtml}</div>
-  <h2>Saved Offset Annotations</h2>
+  <h2>Saved Offset Annotations (${annotations.length})</h2>
   ${annotationsHtml}
+  <h2>Saved Byte Ranges (${savedRanges.length})</h2>
+  ${rangesHtml}
 </main>
 </body>
 </html>`;

@@ -32,6 +32,7 @@ interface CommandPaletteProps {
 const VIEW_LIST: { id: NavSection; label: string; hint: string }[] = [
   { id: 'overview', label: 'Overview', hint: 'Checksums, findings, and exports' },
   { id: 'heatmap', label: 'Entropy Heatmap', hint: 'Per-block diff, entropy, and byte delta' },
+  { id: 'bytemap', label: 'Byte Maps', hint: '256×256 digraph & Hilbert space-filling curve' },
   { id: 'hex', label: 'Hex & Decoder', hint: 'Hex dump, range CRC32, and data decoder' },
   { id: 'cryptanalysis', label: 'Cryptanalysis', hint: 'ECB checks, padding, XOR, and Base64' },
   { id: 'scanner', label: 'Pattern Scanner', hint: 'Hex masks with ?? wildcards and signatures' },

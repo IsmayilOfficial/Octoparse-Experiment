@@ -75,6 +75,7 @@ export function OverviewView({
         detectedFormat: f.detectedFormat,
       })),
       annotations,
+      savedRanges,
     };
     downloadTextFile(
       'octoparse-experiment-forensic-report.json',
@@ -84,7 +85,7 @@ export function OverviewView({
   };
 
   const exportMarkdownReport = () => {
-    const md = generateMarkdownReport(files, diff, annotations);
+    const md = generateMarkdownReport(files, diff, annotations, savedRanges);
     downloadTextFile(
       'octoparse-experiment-forensic-report.md',
       md,
@@ -93,7 +94,7 @@ export function OverviewView({
   };
 
   const exportHtmlReport = () => {
-    const html = generateHtmlReport(files, diff, annotations);
+    const html = generateHtmlReport(files, diff, annotations, savedRanges);
     downloadTextFile(
       'octoparse-experiment-forensic-report.html',
       html,

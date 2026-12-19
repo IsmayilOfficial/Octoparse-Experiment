@@ -1,15 +1,18 @@
 import { useMemo, useState } from 'react';
-import { Copy, Check, ArrowRight } from 'lucide-react';
+import { Copy, Check, ArrowRight, Download } from 'lucide-react';
 import type { AnalyzedFile } from '../types';
 import {
   bytesToBase64,
+  estimateRepeatingXorKeyLengths,
+  parseXorKeyInput,
   rankSingleByteXorKeys,
+  repeatingXorTransform,
   runCryptanalysis,
   sliceToPrintableAscii,
   tryDecodeBase64Text,
   xorTransform,
 } from '../lib/cryptanalysis';
-import { bytesToHexString, toHex } from '../lib/binaryAnalysis';
+import { bytesToHexString, downloadBytesFile, toHex } from '../lib/binaryAnalysis';
 
 interface CryptanalysisViewProps {
   files: AnalyzedFile[];
@@ -30,6 +33,10 @@ export function CryptanalysisView({
   const [sliceLength, setSliceLength] = useState(64);
   const [xorKey, setXorKey] = useState(0x42);
   const [copiedB64, setCopiedB64] = useState(false);
+
+  const [repKeyMode, setRepKeyMode] = useState<'hex' | 'ascii'>('hex');
+  const [repKeyInput, setRepKeyInput] = useState('41 D7 2D 70');
+  const [repScope, setRepScope] = useState<'slice' | 'full'>('slice');
 
   const report = useMemo(() => {
     if (!activeFile) return null;
@@ -53,6 +60,23 @@ export function CryptanalysisView({
   const topXorKeys = useMemo(() => rankSingleByteXorKeys(slice, 6), [slice]);
   const base64Encoded = useMemo(() => bytesToBase64(slice), [slice]);
   const base64DecodedAttempt = useMemo(() => tryDecodeBase64Text(slice), [slice]);
+
+  const keyLengthCandidates = useMemo(
+    () => (activeFile ? estimateRepeatingXorKeyLengths(activeFile.bytes, 2, 24) : []),
+    [activeFile]
+  );
+  const parsedRepKey = useMemo(
+    () => parseXorKeyInput(repKeyInput, repKeyMode),
+    [repKeyInput, repKeyMode]
+  );
+  const repTargetSlice = useMemo(() => {
+    if (!activeFile) return new Uint8Array();
+    return repScope === 'full' ? activeFile.bytes : slice;
+  }, [activeFile, repScope, slice]);
+  const repDecoded = useMemo(
+    () => repeatingXorTransform(repTargetSlice, parsedRepKey),
+    [repTargetSlice, parsedRepKey]
+  );
 
   const maxLagRate = useMemo(() => {
     if (!report) return 1;
@@ -209,26 +233,25 @@ export function CryptanalysisView({
         </section>
 
         <section className="border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Autocorrelation Lag Match Rate (1–32 Bytes)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Random data hovers near the dashed 0.39% baseline; spikes reveal periodicity.
+                Spikes above baseline reveal periodicity; uniform ciphertext stays near random chance.
               </p>
             </div>
+            <span className="shrink-0 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              Dashed: 0.39% random
+            </span>
           </div>
 
           <div className="relative mt-6 h-40">
             <div
               className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-300 dark:border-slate-700"
               style={{ bottom: `${Math.min(90, (0.39 / maxLagRate) * 100) + 12}%` }}
-            >
-              <span className="absolute -top-4 right-0 font-mono text-[10px] text-slate-400">
-                Random 0.39%
-              </span>
-            </div>
+            />
             <div className="flex h-full items-end gap-1 pb-6">
               {report.lagMatches.map((item) => {
                 const heightPct = Math.min(100, (item.matchRatePct / maxLagRate) * 100);
@@ -436,6 +459,154 @@ export function CryptanalysisView({
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Kasiski Key-Length Estimator & Repeating-Key XOR Lab */}
+      <section className="border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Kasiski Key-Length Estimator &amp; Repeating-Key XOR
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Ranks candidate repeating XOR key lengths (2–24 bytes) by normalized Hamming distance,
+              column IoC, and trigram repeat spacing. Click any candidate row to apply its recovered key.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-medium dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setRepScope('slice')}
+                className={`rounded-md px-2.5 py-1 transition-colors ${
+                  repScope === 'slice'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-slate-100'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Current Slice ({slice.length} B)
+              </button>
+              <button
+                type="button"
+                onClick={() => setRepScope('full')}
+                className={`rounded-md px-2.5 py-1 transition-colors ${
+                  repScope === 'full'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-slate-100'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Full File
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={parsedRepKey.length === 0 || repDecoded.length === 0}
+              onClick={() =>
+                downloadBytesFile(`${activeFile.name}.xor-decoded.bin`, repDecoded)
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Save .bin
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 divide-y divide-slate-200 dark:divide-slate-800 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+          {/* Candidate key-length table */}
+          <div className="p-5">
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Top Candidate Key Lengths (2–24 B)
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              True repeating XOR exhibits low Hamming distance (&lt;3.0 bits/byte) and high column IoC (&gt;0.05).
+            </p>
+            <div className="mt-3 overflow-x-auto border border-slate-200 dark:border-slate-800">
+              <table className="w-full border-collapse font-mono text-xs tabular-nums">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                    <th className="px-3 py-2">Len</th>
+                    <th className="px-3 py-2 text-right">Hamming</th>
+                    <th className="px-3 py-2 text-right">Col IoC</th>
+                    <th className="px-3 py-2 text-right">Kasiski</th>
+                    <th className="px-3 py-2">Recovered Key (Hex)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {keyLengthCandidates.map((cand) => (
+                    <tr
+                      key={cand.keyLength}
+                      onClick={() => {
+                        setRepKeyMode('hex');
+                        setRepKeyInput(cand.guessedKeyHex);
+                      }}
+                      className="cursor-pointer transition-colors hover:bg-blue-50/60 dark:hover:bg-blue-950/40"
+                    >
+                      <td className="px-3 py-2 font-semibold text-blue-700 dark:text-blue-400">
+                        {cand.keyLength} B
+                      </td>
+                      <td className="px-3 py-2 text-right text-slate-700 dark:text-slate-300">
+                        {cand.normalizedHamming.toFixed(2)}
+                      </td>
+                      <td className="px-3 py-2 text-right text-slate-700 dark:text-slate-300">
+                        {cand.avgColumnIoC.toFixed(4)}
+                      </td>
+                      <td className="px-3 py-2 text-right text-slate-500 dark:text-slate-400">
+                        {cand.kasiskiHits}
+                      </td>
+                      <td className="max-w-[180px] truncate px-3 py-2 text-slate-800 dark:text-slate-200">
+                        {cand.guessedKeyHex}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Interactive Repeating-Key XOR Tester */}
+          <div className="space-y-3 p-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={repKeyMode}
+                onChange={(e) => setRepKeyMode(e.target.value as 'hex' | 'ascii')}
+                aria-label="Repeating XOR key format"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                <option value="hex">Hex Key</option>
+                <option value="ascii">ASCII Key</option>
+              </select>
+              <input
+                type="text"
+                value={repKeyInput}
+                onChange={(e) => setRepKeyInput(e.target.value)}
+                placeholder={repKeyMode === 'hex' ? '41 D7 2D 70' : 'secret-key'}
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {parsedRepKey.length} B
+              </span>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Repeating XOR Output (ASCII preview, first 256 B)
+              </div>
+              <pre className="mt-1 max-h-28 overflow-y-auto break-all whitespace-pre-wrap border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100">
+                {sliceToPrintableAscii(repDecoded.subarray(0, Math.min(256, repDecoded.length)))}
+              </pre>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Repeating XOR Output (Hex, first 96 B)
+              </div>
+              <pre className="mt-1 max-h-24 overflow-y-auto border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+                {bytesToHexString(repDecoded.subarray(0, Math.min(96, repDecoded.length)))}
+              </pre>
             </div>
           </div>
         </div>

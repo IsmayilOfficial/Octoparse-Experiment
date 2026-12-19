@@ -17,6 +17,8 @@ import {
   Moon,
   Download,
   FolderOpen,
+  ArrowLeftRight,
+  Grid3x3,
 } from 'lucide-react';
 import type {
   AnalyzedFile,
@@ -47,6 +49,7 @@ import {
 } from './lib/workspaceSnapshot';
 import { OverviewView } from './components/OverviewView';
 import { HeatmapView } from './components/HeatmapView';
+import { ByteMapsView } from './components/ByteMapsView';
 import { HexInspectorView } from './components/HexInspectorView';
 import { CryptanalysisView } from './components/CryptanalysisView';
 import { ScannerView } from './components/ScannerView';
@@ -78,6 +81,7 @@ const REPO_FILES = [
 const NAV_ITEMS: { id: NavSection; label: string; icon: typeof FileSearch }[] = [
   { id: 'overview', label: 'Overview', icon: FileSearch },
   { id: 'heatmap', label: 'Entropy Heatmap', icon: LayoutGrid },
+  { id: 'bytemap', label: 'Byte Maps', icon: Grid3x3 },
   { id: 'hex', label: 'Hex & Decoder', icon: Binary },
   { id: 'cryptanalysis', label: 'Cryptanalysis', icon: ShieldCheck },
   { id: 'scanner', label: 'Pattern Scanner', icon: ScanSearch },
@@ -353,7 +357,7 @@ export function App() {
   };
 
   const handleExportHtml = () => {
-    const html = generateHtmlReport(files, pairDiff, annotations);
+    const html = generateHtmlReport(files, pairDiff, annotations, savedRanges);
     downloadTextFile(
       'octoparse-experiment-forensic-report.html',
       html,
@@ -362,7 +366,7 @@ export function App() {
   };
 
   const handleExportMarkdown = () => {
-    const md = generateMarkdownReport(files, pairDiff, annotations);
+    const md = generateMarkdownReport(files, pairDiff, annotations, savedRanges);
     downloadTextFile(
       'octoparse-experiment-forensic-report.md',
       md,
@@ -498,7 +502,7 @@ export function App() {
       <div className="flex min-h-screen">
         {/* Sidebar */}
         <aside
-          className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 dark:border-slate-800 dark:bg-slate-900 lg:static lg:translate-x-0 ${
+          className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 dark:border-slate-800 dark:bg-slate-900 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
             mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >
@@ -516,7 +520,7 @@ export function App() {
             </button>
           </div>
 
-          <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Primary">
+          <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-3" aria-label="Primary">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
@@ -528,7 +532,7 @@ export function App() {
                     setSection(item.id);
                     setMobileMenuOpen(false);
                   }}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100'
                       : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100'
@@ -546,6 +550,62 @@ export function App() {
               );
             })}
           </nav>
+
+          {/* Compact Workspace File A / File B Pair Switcher */}
+          {files.length > 0 && (
+            <div className="space-y-2 border-t border-slate-200 px-4 py-3 dark:border-slate-800">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Active Pair
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSwapPair}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                  title="Swap File A and File B"
+                >
+                  <ArrowLeftRight className="h-3 w-3" />
+                  Swap
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-4 shrink-0 font-mono text-[10px] font-semibold text-blue-700 dark:text-blue-400">
+                    A
+                  </span>
+                  <select
+                    value={fileA?.id ?? ''}
+                    onChange={(e) => setSelectedFileId(e.target.value)}
+                    aria-label="Active File A"
+                    className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    {files.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-4 shrink-0 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                    B
+                  </span>
+                  <select
+                    value={fileB?.id ?? ''}
+                    onChange={(e) => setCompareFileId(e.target.value)}
+                    aria-label="Active File B"
+                    className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    {files.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* One-click JSON Workspace Snapshot controls */}
           <div className="space-y-2 border-t border-slate-200 px-4 py-3 dark:border-slate-800">
@@ -697,6 +757,15 @@ export function App() {
                     onSelectCompareFileId={setCompareFileId}
                     annotations={annotations}
                     onAddAnnotation={handleAddAnnotation}
+                    onOpenOffsetInHex={handleOpenOffsetInHex}
+                  />
+                )}
+                {section === 'bytemap' && (
+                  <ByteMapsView
+                    files={files}
+                    selectedFileId={selectedFileId}
+                    compareFileId={compareFileId}
+                    onSelectFileId={setSelectedFileId}
                     onOpenOffsetInHex={handleOpenOffsetInHex}
                   />
                 )}
