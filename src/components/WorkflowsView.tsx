@@ -1,37 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Download, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { WorkflowField, WorkflowTemplate } from '../types';
 import { DEFAULT_WORKFLOW_TEMPLATES } from '../lib/workflowTemplates';
 import { downloadTextFile } from '../lib/binaryAnalysis';
 
-const STORAGE_KEY = 'octoparse-experiment-workflows-v1';
+interface WorkflowsViewProps {
+  templates: WorkflowTemplate[];
+  onChangeTemplates: (next: WorkflowTemplate[]) => void;
+}
 
-export function WorkflowsView() {
-  const [templates, setTemplates] = useState<WorkflowTemplate[]>(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as WorkflowTemplate[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // Fallback to default templates if storage is unavailable
-    }
-    return DEFAULT_WORKFLOW_TEMPLATES;
-  });
-
+export function WorkflowsView({ templates, onChangeTemplates }: WorkflowsViewProps) {
   const [activeId, setActiveId] = useState(templates[0]?.id ?? 'video-info');
   const [newFieldName, setNewFieldName] = useState('');
   const [newFieldType, setNewFieldType] = useState<WorkflowField['type']>('text');
   const [newFieldSelector, setNewFieldSelector] = useState('');
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(templates));
-    } catch {
-      // Ignore storage quota issues
-    }
-  }, [templates]);
 
   const activeTemplate = templates.find((t) => t.id === activeId) ?? templates[0];
 
@@ -48,8 +30,8 @@ export function WorkflowsView() {
       description: 'Custom field added to reference template',
     };
 
-    setTemplates((prev) =>
-      prev.map((t) =>
+    onChangeTemplates(
+      templates.map((t) =>
         t.id === activeTemplate.id ? { ...t, fields: [...t.fields, field] } : t
       )
     );
@@ -59,8 +41,8 @@ export function WorkflowsView() {
 
   const handleDeleteField = (fieldId: string) => {
     if (!activeTemplate) return;
-    setTemplates((prev) =>
-      prev.map((t) =>
+    onChangeTemplates(
+      templates.map((t) =>
         t.id === activeTemplate.id
           ? { ...t, fields: t.fields.filter((f) => f.id !== fieldId) }
           : t
@@ -69,8 +51,7 @@ export function WorkflowsView() {
   };
 
   const handleReset = () => {
-    setTemplates(DEFAULT_WORKFLOW_TEMPLATES);
-    window.localStorage.removeItem(STORAGE_KEY);
+    onChangeTemplates(DEFAULT_WORKFLOW_TEMPLATES);
   };
 
   const handleExportJson = () => {

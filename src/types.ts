@@ -2,6 +2,8 @@ export type NavSection =
   | 'overview'
   | 'heatmap'
   | 'hex'
+  | 'cryptanalysis'
+  | 'scanner'
   | 'diff'
   | 'strings'
   | 'compare'
@@ -17,6 +19,27 @@ export interface OffsetAnnotation {
   category: AnnotationCategory;
   note: string;
   createdAt: string;
+}
+
+export interface SavedRangeBookmark {
+  id: string;
+  fileName: string;
+  name: string;
+  startOffset: number;
+  endOffset: number;
+  length: number;
+  category: AnnotationCategory;
+  note: string;
+  crc32: string;
+  adler32: string;
+  entropy: number;
+  createdAt: string;
+}
+
+export interface JumpTarget {
+  offset: number;
+  endOffset?: number;
+  nonce: number;
 }
 
 export interface ChiSquareResult {
@@ -49,6 +72,8 @@ export interface AnalyzedFile {
   size: number;
   sha256: string;
   sha1: string;
+  crc32Hex: string;
+  adler32Hex: string;
   mod16: number;
   blockCount16: number;
   entropy: number;
@@ -98,4 +123,26 @@ export interface WorkflowTemplate {
   paginationStrategy: string;
   rateLimitNote: string;
   fields: WorkflowField[];
+}
+
+export interface PatternRule {
+  id: string;
+  name: string;
+  mode: 'hex' | 'ascii';
+  pattern: string;
+  caseSensitive?: boolean;
+  description: string;
+  enabled: boolean;
+  isBuiltIn?: boolean;
+}
+
+export interface PatternMatch {
+  ruleId: string;
+  ruleName: string;
+  fileId: string;
+  fileName: string;
+  offset: number;
+  length: number;
+  matchedHex: string;
+  contextAscii: string;
 }

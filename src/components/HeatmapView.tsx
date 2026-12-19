@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, BookmarkPlus, Info } from 'lucide-react';
 import type { AnalyzedFile, AnnotationCategory, BlockStat, OffsetAnnotation } from '../types';
-import { computeBlockStats, toHex } from '../lib/binaryAnalysis';
+import { compareFilesByBlock, computeBlockStats, toHex } from '../lib/binaryAnalysis';
+import { SlidingEntropyChart } from './SlidingEntropyChart';
 
 interface HeatmapViewProps {
   files: AnalyzedFile[];
   selectedFileId: string;
+  compareFileId: string;
   onSelectFileId: (id: string) => void;
+  onSelectCompareFileId: (id: string) => void;
   annotations: OffsetAnnotation[];
   onAddAnnotation: (entry: Omit<OffsetAnnotation, 'id' | 'createdAt'>) => void;
   onOpenOffsetInHex: (fileId: string, offset: number) => void;
@@ -51,20 +54,15 @@ function deltaColor(meanAbsDelta?: number): string {
 export function HeatmapView({
   files,
   selectedFileId,
+  compareFileId,
   onSelectFileId,
+  onSelectCompareFileId,
   annotations,
   onAddAnnotation,
   onOpenOffsetInHex,
 }: HeatmapViewProps) {
-  const otdFiles = files.filter((f) => f.name.toLowerCase().endsWith('.otd'));
-  const defaultCompareId =
-    otdFiles.find((f) => f.id !== selectedFileId)?.id ??
-    files.find((f) => f.id !== selectedFileId)?.id ??
-    selectedFileId;
-
   const [mode, setMode] = useState<HeatmapMode>('diff');
   const [blockSize, setBlockSize] = useState<BlockSize>(16);
-  const [compareFileId, setCompareFileId] = useState(defaultCompareId);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [annotLabel, setAnnotLabel] = useState('');
@@ -72,7 +70,10 @@ export function HeatmapView({
   const [annotNote, setAnnotNote] = useState('');
 
   const fileA = files.find((f) => f.id === selectedFileId) ?? files[0];
-  const fileB = files.find((f) => f.id === compareFileId) ?? otdFiles[1] ?? fileA;
+  const fileB =
+    files.find((f) => f.id === compareFileId) ??
+    files.find((f) => f.id !== fileA?.id) ??
+    fileA;
 
   const maxBlockEntropy = useMemo(() => Math.log2(Math.min(256, blockSize)), [blockSize]);
 
@@ -81,6 +82,16 @@ export function HeatmapView({
     const bytesB = mode === 'entropy' ? undefined : fileB?.bytes;
     return computeBlockStats(fileA.bytes, blockSize, bytesB);
   }, [fileA, fileB, blockSize, mode]);
+
+  const commonPrefixBytes = useMemo(() => {
+    if (!fileA || !fileB || fileA.id === fileB.id) return 0;
+    return compareFilesByBlock(fileA.bytes, fileB.bytes).commonPrefixBytes;
+  }, [fileA, fileB]);
+
+  const handleSelectOffset = (offset: number) => {
+    const idx = Math.min(Math.max(0, blocks.length - 1), Math.floor(offset / blockSize));
+    setSelectedIndex(idx);
+  };
 
   const summary = useMemo(() => {
     if (blocks.length === 0) {
@@ -226,7 +237,7 @@ export function HeatmapView({
                 id="hm-file-b"
                 value={fileB?.id ?? ''}
                 onChange={(e) => {
-                  setCompareFileId(e.target.value);
+                  onSelectCompareFileId(e.target.value);
                   setSelectedIndex(0);
                 }}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -312,6 +323,17 @@ export function HeatmapView({
           <div className="text-xs text-slate-500 dark:text-slate-400">In {fileA.name.slice(0, 18)}…</div>
         </div>
       </div>
+
+      {/* Interactive Sliding Window Entropy Chart */}
+      <SlidingEntropyChart
+        fileA={fileA}
+        fileB={fileB}
+        commonPrefixBytes={commonPrefixBytes}
+        selectedOffset={activeBlock?.offset ?? 0}
+        annotations={annotations}
+        onSelectOffset={handleSelectOffset}
+        onOpenOffsetInHex={onOpenOffsetInHex}
+      />
 
       {/* Main heatmap grid + right inspector */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
@@ -411,9 +433,18 @@ export function HeatmapView({
           <div className="mt-4 flex items-start gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
-              In Diff mode, the solid blue leading blocks mark the shared 192-byte Octoparse header
-              (<span className="font-mono">0x0000–0x00BF</span>). White dots indicate offsets with
-              saved forensic annotations.
+              {fileA.id !== fileB.id && commonPrefixBytes > 0 ? (
+                <>
+                  In Diff mode, solid blue leading blocks mark the shared {commonPrefixBytes}-byte
+                  prefix (<span className="font-mono">0x0000–0x{toHex(commonPrefixBytes - 1, 4)}</span>).
+                  White dots indicate offsets with saved annotations.
+                </>
+              ) : (
+                <>
+                  Select any two files as File A and File B to compare blocks side by side. White
+                  dots indicate offsets with saved annotations.
+                </>
+              )}
             </span>
           </div>
         </section>

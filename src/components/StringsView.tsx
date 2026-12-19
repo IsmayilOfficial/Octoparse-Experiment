@@ -7,9 +7,15 @@ interface StringsViewProps {
   files: AnalyzedFile[];
   selectedFileId: string;
   onSelectFileId: (id: string) => void;
+  onOpenOffsetInHex: (fileId: string, offset: number, endOffset?: number) => void;
 }
 
-export function StringsView({ files, selectedFileId, onSelectFileId }: StringsViewProps) {
+export function StringsView({
+  files,
+  selectedFileId,
+  onSelectFileId,
+  onOpenOffsetInHex,
+}: StringsViewProps) {
   const [minLength, setMinLength] = useState(5);
   const [query, setQuery] = useState('');
 
@@ -158,7 +164,18 @@ export function StringsView({ files, selectedFileId, onSelectFileId }: StringsVi
                   key={`${run.offset}-${run.length}`}
                   className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
                 >
-                  <td className="px-5 py-2 text-slate-500 dark:text-slate-400">{run.offsetHex}</td>
+                  <td className="px-5 py-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenOffsetInHex(activeFile.id, run.offset, run.offset + run.length - 1)
+                      }
+                      className="text-blue-700 hover:underline dark:text-blue-400"
+                      title="Highlight this ASCII string in Hex Inspector"
+                    >
+                      {run.offsetHex}
+                    </button>
+                  </td>
                   <td className="px-4 py-2 text-right text-slate-600 dark:text-slate-300">
                     {run.length}
                   </td>

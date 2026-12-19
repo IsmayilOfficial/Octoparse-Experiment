@@ -1,9 +1,16 @@
-import { Download, ArrowRight, FileCode2, FileText, Trash2 } from 'lucide-react';
-import type { AnalyzedFile, BlockDiffResult, NavSection, OffsetAnnotation } from '../types';
+import { Download, Upload, ArrowRight, FileCode2, FileText, Trash2 } from 'lucide-react';
+import type {
+  AnalyzedFile,
+  BlockDiffResult,
+  NavSection,
+  OffsetAnnotation,
+  SavedRangeBookmark,
+} from '../types';
 import {
   downloadBytesFile,
   downloadTextFile,
   formatBytes,
+  generateHtmlReport,
   generateMarkdownReport,
   toHex,
 } from '../lib/binaryAnalysis';
@@ -12,22 +19,32 @@ interface OverviewViewProps {
   files: AnalyzedFile[];
   readmeText: string;
   diff: BlockDiffResult | null;
+  pairLabel: string;
   annotations: OffsetAnnotation[];
+  savedRanges: SavedRangeBookmark[];
   onRemoveAnnotation: (id: string) => void;
+  onRemoveRange: (id: string) => void;
   onSelectFileAndNavigate: (fileId: string, section: NavSection) => void;
-  onOpenOffsetInHex: (fileId: string, offset: number) => void;
+  onOpenOffsetInHex: (fileId: string, offset: number, endOffset?: number) => void;
   onNavigate: (section: NavSection) => void;
+  onExportSnapshot: () => void;
+  onTriggerImportSnapshot: () => void;
 }
 
 export function OverviewView({
   files,
   readmeText,
   diff,
+  pairLabel,
   annotations,
+  savedRanges,
   onRemoveAnnotation,
+  onRemoveRange,
   onSelectFileAndNavigate,
   onOpenOffsetInHex,
   onNavigate,
+  onExportSnapshot,
+  onTriggerImportSnapshot,
 }: OverviewViewProps) {
   const otdFiles = files.filter((f) => f.name.toLowerCase().endsWith('.otd'));
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
@@ -50,6 +67,8 @@ export function OverviewView({
         uniqueByteValues: f.uniqueByteValues,
         nullBytePercent: Number(f.nullBytePercent.toFixed(2)),
         printableAsciiPercent: Number(f.asciiPercent.toFixed(2)),
+        crc32: f.crc32Hex,
+        adler32: f.adler32Hex,
         sha256: f.sha256,
         sha1: f.sha1,
         magicSignature: f.magicSignature,
@@ -73,6 +92,15 @@ export function OverviewView({
     );
   };
 
+  const exportHtmlReport = () => {
+    const html = generateHtmlReport(files, diff, annotations);
+    downloadTextFile(
+      'octoparse-experiment-forensic-report.html',
+      html,
+      'text/html;charset=utf-8'
+    );
+  };
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -86,26 +114,53 @@ export function OverviewView({
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 dark:text-slate-400">
             This repository contains two proprietary encrypted Octoparse Desktop task files
             (<span className="font-mono text-slate-800 dark:text-slate-200">.otd</span>) and a
-            single-line README, with no runnable web or backend code. Use the forensic tools here
-            to inspect byte structure, entropy heatmaps, checksums, and offset annotations.
+            single-line README, with no runnable web or backend code. Press{' '}
+            <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-800">
+              Ctrl+K
+            </kbd>{' '}
+            to jump to any view, file, or hex offset.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={exportMarkdownReport}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            onClick={onTriggerImportSnapshot}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
           >
-            <Download className="h-4 w-4" />
-            Export Markdown
+            <Upload className="h-3.5 w-3.5" />
+            Import Snapshot
+          </button>
+          <button
+            type="button"
+            onClick={onExportSnapshot}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Save Snapshot
+          </button>
+          <button
+            type="button"
+            onClick={exportMarkdownReport}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Markdown
           </button>
           <button
             type="button"
             onClick={exportJsonReport}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap dark:bg-blue-600 dark:hover:bg-blue-500"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
           >
-            <Download className="h-4 w-4" />
-            Export JSON
+            <Download className="h-3.5 w-3.5" />
+            JSON
+          </button>
+          <button
+            type="button"
+            onClick={exportHtmlReport}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap dark:bg-blue-600 dark:hover:bg-blue-500"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export HTML
           </button>
         </div>
       </div>
@@ -132,13 +187,13 @@ export function OverviewView({
         </div>
         <div className="p-5">
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Shared .otd Prefix
+            Active Pair Prefix
           </div>
           <div className="mt-1.5 font-mono text-2xl font-semibold text-blue-700 tabular-nums dark:text-blue-400">
             {diff ? `${diff.commonPrefixBytes} B` : '—'}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {diff ? `${diff.commonPrefixBlocks16} identical 16-byte blocks` : 'Comparing files'}
+          <div className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400" title={pairLabel}>
+            {pairLabel}
           </div>
         </div>
         <div className="p-5">
@@ -158,37 +213,37 @@ export function OverviewView({
       <section className="border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Analyzed Files
+            Analyzed Files &amp; Checksums
           </h2>
           <div className="flex items-center gap-4">
             <button
               type="button"
-              onClick={() => onNavigate('heatmap')}
+              onClick={() => onNavigate('scanner')}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 transition-colors hover:text-blue-800 whitespace-nowrap dark:text-blue-400 dark:hover:text-blue-300"
             >
-              Open Heatmap
+              Pattern Scanner
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('diff')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 transition-colors hover:text-slate-900 whitespace-nowrap dark:text-slate-400 dark:hover:text-slate-100"
+              onClick={() => onNavigate('heatmap')}
+              className="text-xs font-medium text-slate-600 transition-colors hover:text-slate-900 whitespace-nowrap dark:text-slate-400 dark:hover:text-slate-100"
             >
-              Block Diff
+              Heatmap
             </button>
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[880px] border-collapse text-left text-sm">
+          <table className="w-full min-w-[960px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
                 <th className="px-5 py-2.5">File</th>
-                <th className="px-4 py-2.5 text-right">Size</th>
-                <th className="px-4 py-2.5 text-right">Mod 16</th>
-                <th className="px-4 py-2.5 text-right">Entropy</th>
-                <th className="px-4 py-2.5 text-right">Chi-Square</th>
-                <th className="px-4 py-2.5 text-right">Unique</th>
-                <th className="px-4 py-2.5">SHA-256</th>
+                <th className="px-3 py-2.5 text-right">Size</th>
+                <th className="px-3 py-2.5 text-right">Entropy</th>
+                <th className="px-3 py-2.5 text-right">Chi-Sq</th>
+                <th className="px-3 py-2.5">CRC32</th>
+                <th className="px-3 py-2.5">Adler-32</th>
+                <th className="px-3 py-2.5">SHA-256</th>
                 <th className="px-5 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
@@ -219,13 +274,10 @@ export function OverviewView({
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-slate-800 tabular-nums whitespace-nowrap dark:text-slate-200">
+                    <td className="px-3 py-3 text-right font-mono text-xs text-slate-800 tabular-nums whitespace-nowrap dark:text-slate-200">
                       {formatBytes(file.size)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-slate-700 tabular-nums dark:text-slate-300">
-                      {file.mod16}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
+                    <td className="px-3 py-3 text-right font-mono text-xs tabular-nums">
                       <span
                         className={
                           file.entropy > 7.5
@@ -236,13 +288,16 @@ export function OverviewView({
                         {file.entropy.toFixed(4)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-slate-700 tabular-nums dark:text-slate-300">
+                    <td className="px-3 py-3 text-right font-mono text-xs text-slate-700 tabular-nums dark:text-slate-300">
                       {file.chiSquare.statistic.toFixed(1)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-slate-700 tabular-nums dark:text-slate-300">
-                      {file.uniqueByteValues}/256
+                    <td className="px-3 py-3 font-mono text-xs text-slate-800 tabular-nums dark:text-slate-200">
+                      {file.crc32Hex}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                    <td className="px-3 py-3 font-mono text-xs text-slate-700 tabular-nums dark:text-slate-300">
+                      {file.adler32Hex}
+                    </td>
+                    <td className="px-3 py-3 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
                       <span title={file.sha256}>{file.sha256.slice(0, 12)}…</span>
                     </td>
                     <td className="px-5 py-3 text-right whitespace-nowrap">
@@ -252,7 +307,7 @@ export function OverviewView({
                           onClick={() => onSelectFileAndNavigate(file.id, 'hex')}
                           className="text-xs font-medium text-blue-700 transition-colors hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
                         >
-                          Hex View
+                          Hex
                         </button>
                         <button
                           type="button"
@@ -287,8 +342,8 @@ export function OverviewView({
         </div>
         {annotations.length === 0 ? (
           <div className="px-5 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-            No offset bookmarks saved yet. Click any block in the Entropy Heatmap or Hex Inspector
-            to pin notes here and include them in exported forensic reports.
+            No offset bookmarks saved yet. Click any block in the Entropy Heatmap, any byte in
+            Hex &amp; Decoder, or any match in Pattern Scanner to pin notes here.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -355,6 +410,92 @@ export function OverviewView({
           </div>
         )}
       </section>
+
+      {/* Saved Named Byte Ranges */}
+      {savedRanges.length > 0 && (
+        <section className="border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 dark:border-slate-800">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Saved Byte Ranges ({savedRanges.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('hex')}
+              className="text-xs font-medium text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+            >
+              Open Hex &amp; Decoder
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                  <th className="px-5 py-2.5">Name</th>
+                  <th className="px-4 py-2.5">File</th>
+                  <th className="px-4 py-2.5">Slice</th>
+                  <th className="px-4 py-2.5">CRC32</th>
+                  <th className="px-4 py-2.5">Adler-32</th>
+                  <th className="px-4 py-2.5 text-right">Entropy</th>
+                  <th className="px-5 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {savedRanges.map((entry) => {
+                  const target = files.find((f) => f.name === entry.fileName);
+                  return (
+                    <tr
+                      key={entry.id}
+                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                    >
+                      <td className="px-5 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                        {entry.name}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300">
+                        {entry.fileName}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-amber-700 tabular-nums dark:text-amber-400">
+                        0x{toHex(entry.startOffset, 4)}–0x{toHex(entry.endOffset, 4)} ({entry.length} B)
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300">
+                        {entry.crc32}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-slate-700 dark:text-slate-300">
+                        {entry.adler32}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-slate-700 tabular-nums dark:text-slate-300">
+                        {entry.entropy.toFixed(3)}
+                      </td>
+                      <td className="px-5 py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-3">
+                          {target && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenOffsetInHex(target.id, entry.startOffset, entry.endOffset)
+                              }
+                              className="font-medium text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+                            >
+                              Select
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onRemoveRange(entry.id)}
+                            className="text-slate-400 hover:text-red-700 dark:hover:text-red-400"
+                            aria-label={`Delete saved range ${entry.name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* Two-column editorial explanation */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

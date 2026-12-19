@@ -4,20 +4,29 @@ import { compareFilesByBlock, toHex } from '../lib/binaryAnalysis';
 
 interface BinaryDiffViewProps {
   files: AnalyzedFile[];
+  fileAId: string;
+  fileBId: string;
+  onSelectFileAId: (id: string) => void;
+  onSelectFileBId: (id: string) => void;
+  onSwapPair: () => void;
+  onOpenOffsetInHex: (fileId: string, offset: number) => void;
 }
 
-export function BinaryDiffView({ files }: BinaryDiffViewProps) {
-  const otdFiles = files.filter((f) => f.name.toLowerCase().endsWith('.otd'));
-  const defaultA = otdFiles[0]?.id ?? files[0]?.id ?? '';
-  const defaultB = otdFiles[1]?.id ?? files[1]?.id ?? defaultA;
-
-  const [fileAId, setFileAId] = useState(defaultA);
-  const [fileBId, setFileBId] = useState(defaultB);
+export function BinaryDiffView({
+  files,
+  fileAId,
+  fileBId,
+  onSelectFileAId,
+  onSelectFileBId,
+  onSwapPair,
+  onOpenOffsetInHex,
+}: BinaryDiffViewProps) {
   const [filter, setFilter] = useState<'all' | 'matching' | 'divergent'>('all');
   const [maxBlocksShown, setMaxBlocksShown] = useState(32);
 
   const fileA = files.find((f) => f.id === fileAId) ?? files[0];
-  const fileB = files.find((f) => f.id === fileBId) ?? files[1] ?? fileA;
+  const fileB =
+    files.find((f) => f.id === fileBId) ?? files.find((f) => f.id !== fileA?.id) ?? fileA;
 
   const diff = useMemo(() => {
     if (!fileA || !fileB) return null;
@@ -99,8 +108,8 @@ export function BinaryDiffView({ files }: BinaryDiffViewProps) {
       </div>
 
       {/* File pickers */}
-      <div className="grid grid-cols-1 gap-4 border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 md:grid-cols-2">
-        <div>
+      <div className="flex flex-col gap-3 border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 md:flex-row md:items-end">
+        <div className="flex-1">
           <label
             htmlFor="diff-file-a"
             className="text-xs font-medium text-slate-500 dark:text-slate-400"
@@ -110,7 +119,7 @@ export function BinaryDiffView({ files }: BinaryDiffViewProps) {
           <select
             id="diff-file-a"
             value={fileA.id}
-            onChange={(e) => setFileAId(e.target.value)}
+            onChange={(e) => onSelectFileAId(e.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           >
             {files.map((f) => (
@@ -120,7 +129,15 @@ export function BinaryDiffView({ files }: BinaryDiffViewProps) {
             ))}
           </select>
         </div>
-        <div>
+        <button
+          type="button"
+          onClick={onSwapPair}
+          className="inline-flex h-[34px] shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          title="Swap File A and File B"
+        >
+          Swap A ↔ B
+        </button>
+        <div className="flex-1">
           <label
             htmlFor="diff-file-b"
             className="text-xs font-medium text-slate-500 dark:text-slate-400"
@@ -130,7 +147,7 @@ export function BinaryDiffView({ files }: BinaryDiffViewProps) {
           <select
             id="diff-file-b"
             value={fileB.id}
-            onChange={(e) => setFileBId(e.target.value)}
+            onChange={(e) => onSelectFileBId(e.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           >
             {files.map((f) => (
@@ -272,8 +289,15 @@ export function BinaryDiffView({ files }: BinaryDiffViewProps) {
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                   }
                 >
-                  <td className="px-4 py-1.5 text-slate-500 dark:text-slate-400">
-                    0x{toHex(row.offset, 4)}
+                  <td className="px-4 py-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenOffsetInHex(fileA.id, row.offset)}
+                      className="text-blue-700 hover:underline dark:text-blue-400"
+                      title={`Open 0x${toHex(row.offset, 4)} in Hex Inspector`}
+                    >
+                      0x{toHex(row.offset, 4)}
+                    </button>
                   </td>
                   <td
                     className={`px-3 py-1.5 font-sans text-xs font-medium ${
