@@ -31,6 +31,7 @@ import {
   toHex,
 } from '../lib/binaryAnalysis';
 import { decodeAtOffset, sliceToPrintableAscii, xorTransform } from '../lib/cryptanalysis';
+import { generateSliceSnippet, type SnippetFormat } from '../lib/snippetExport';
 
 interface HexInspectorViewProps {
   files: AnalyzedFile[];
@@ -86,11 +87,13 @@ export function HexInspectorView({
   const [rangeBookmarkNote, setRangeBookmarkNote] = useState('');
 
   const [copiedRow, setCopiedRow] = useState<number | null>(null);
-  const [copiedKey, setCopiedKey] = useState<'hex' | 'ascii' | 'sha' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'hex' | 'ascii' | 'sha' | 'snippet' | null>(null);
+  const [snippetFormat, setSnippetFormat] = useState<SnippetFormat>('python');
   const [pinLabel, setPinLabel] = useState('');
   const [pinCategory, setPinCategory] = useState<AnnotationCategory>('Note');
   const [littleEndian, setLittleEndian] = useState(true);
   const [quickXorKey, setQuickXorKey] = useState(0x00);
+  const [sparkHoverIdx, setSparkHoverIdx] = useState<number | null>(null);
 
   const activeFile = files.find((f) => f.id === selectedFileId) ?? files[0];
   const bytes = activeFile?.bytes ?? new Uint8Array();
@@ -166,6 +169,20 @@ export function HexInspectorView({
     };
   }, [rangeStats]);
 
+  const snippetOutput = useMemo(() => {
+    if (!selectionRange || !rangeStats || !activeFile) return null;
+    return generateSliceSnippet(snippetFormat, {
+      fileName: activeFile.name,
+      startOffset: selectionRange.start,
+      endOffset: selectionRange.end,
+      bytes: rangeStats.slice,
+      crc32: rangeStats.crc32,
+      adler32: rangeStats.adler32,
+      sha256: rangeSha256,
+      entropy: rangeStats.entropy,
+    });
+  }, [selectionRange, rangeStats, activeFile, snippetFormat, rangeSha256]);
+
   useEffect(() => {
     if (!jumpTarget) return;
     const clampedStart = Math.max(0, Math.min(Math.max(0, bytes.length - 1), jumpTarget.offset));
@@ -177,6 +194,37 @@ export function HexInspectorView({
     }
     setPage(Math.floor(Math.floor(clampedStart / BYTES_PER_ROW) / ROWS_PER_PAGE));
   }, [jumpTarget, bytes.length]);
+
+  const sparklineData = useMemo(() => {
+    if (bytes.length === 0) {
+      return { bars: [] as { start: number; end: number; entropy: number }[], step: 16 };
+    }
+    const maxBars = 96;
+    const rawStep = Math.ceil(bytes.length / maxBars);
+    const step = bytes.length <= 16 ? bytes.length : Math.max(16, Math.ceil(rawStep / 16) * 16);
+    const winTarget = Math.min(bytes.length, 256);
+    const bars: { start: number; end: number; entropy: number }[] = [];
+
+    for (let start = 0; start < bytes.length; start += step) {
+      const end = Math.min(bytes.length - 1, start + step - 1);
+      const center = Math.floor((start + end + 1) / 2);
+      const winStart = Math.max(
+        0,
+        Math.min(bytes.length - winTarget, center - Math.floor(winTarget / 2))
+      );
+      const winSlice = bytes.subarray(winStart, Math.min(bytes.length, winStart + winTarget));
+      const { entropy, histogram } = computeEntropy(winSlice);
+      let unique = 0;
+      for (let i = 0; i < 256; i++) {
+        if (histogram[i] > 0) unique++;
+      }
+      const correction =
+        winSlice.length > 0 ? (unique - 1) / (2 * winSlice.length * Math.LN2) : 0;
+      const estimated = Math.min(8, Math.max(0, entropy + correction));
+      bars.push({ start, end, entropy: estimated });
+    }
+    return { bars, step };
+  }, [bytes]);
 
   const rows = useMemo(() => {
     const startRow = safePage * ROWS_PER_PAGE;
@@ -699,18 +747,184 @@ export function HexInspectorView({
             Click-and-drag or <strong className="font-medium text-slate-800 dark:text-slate-200">Shift + Click</strong> across bytes to highlight a slice and calculate checksums and entropy.
           </div>
 
-          <div className="overflow-x-auto border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-            <table className="w-full min-w-[660px] border-collapse font-mono text-xs tabular-nums">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-                  <th className="w-20 px-4 py-2">Offset</th>
-                  <th className="px-2 py-2">
-                    00 01 02 03 04 05 06 07 &nbsp; 08 09 0A 0B 0C 0D 0E 0F
-                  </th>
-                  <th className="w-40 px-2 py-2">ASCII</th>
-                  <th className="w-10 px-2 py-2 text-right">Copy</th>
-                </tr>
-              </thead>
+          <div className="border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+            {/* Inline Mini Entropy Sparkline */}
+            {sparklineData.bars.length > 0 && (
+              <div className="border-b border-slate-200 bg-slate-50/75 px-4 py-2 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      Block Entropy Sparkline
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                      {sparklineData.step}B steps · dashed 7.5 crypto threshold
+                    </span>
+                  </div>
+                  <div className="font-mono text-[10px] tabular-nums text-slate-600 dark:text-slate-300">
+                    {sparkHoverIdx !== null && sparklineData.bars[sparkHoverIdx] ? (
+                      <>
+                        0x{toHex(sparklineData.bars[sparkHoverIdx].start, 4)}–0x
+                        {toHex(sparklineData.bars[sparkHoverIdx].end, 4)} ·{' '}
+                        <span className="font-semibold">
+                          {sparklineData.bars[sparkHoverIdx].entropy.toFixed(2)} b/B
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        File avg {activeFile.entropy.toFixed(2)} b/B · Page 0x{toHex(pageStart, 4)}–0x
+                        {toHex(Math.max(0, pageEnd), 4)}
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <svg
+                  viewBox="0 0 640 32"
+                  preserveAspectRatio="none"
+                  className="h-8 w-full cursor-pointer select-none"
+                  role="img"
+                  aria-label={`Inline entropy sparkline for ${activeFile.name}`}
+                  onMouseMove={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const ratio = Math.max(0, Math.min(0.9999, (e.clientX - rect.left) / rect.width));
+                    const idx = Math.floor(ratio * sparklineData.bars.length);
+                    setSparkHoverIdx(idx);
+                  }}
+                  onMouseLeave={() => setSparkHoverIdx(null)}
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const ratio = Math.max(0, Math.min(0.9999, (e.clientX - rect.left) / rect.width));
+                    const idx = Math.floor(ratio * sparklineData.bars.length);
+                    const target = sparklineData.bars[idx];
+                    if (target) {
+                      setHighlightOffset(target.start);
+                      setRangeEnd(null);
+                      setPage(Math.floor(Math.floor(target.start / BYTES_PER_ROW) / ROWS_PER_PAGE));
+                    }
+                  }}
+                >
+                  {/* Active page window */}
+                  {bytes.length > 0 && (
+                    <g>
+                      <rect
+                        x={(pageStart / bytes.length) * 640}
+                        y={0}
+                        width={Math.max(
+                          4,
+                          ((Math.max(pageStart, pageEnd) - pageStart + 1) / bytes.length) * 640
+                        )}
+                        height={32}
+                        className="fill-blue-500/12 dark:fill-blue-400/18"
+                      />
+                      <rect
+                        x={(pageStart / bytes.length) * 640}
+                        y={0}
+                        width={Math.max(
+                          4,
+                          ((Math.max(pageStart, pageEnd) - pageStart + 1) / bytes.length) * 640
+                        )}
+                        height={2}
+                        className="fill-blue-600 dark:fill-blue-400"
+                      />
+                    </g>
+                  )}
+
+                  {/* Highlighted selection span */}
+                  {selectionRange && bytes.length > 0 && (
+                    <g>
+                      <rect
+                        x={(selectionRange.start / bytes.length) * 640}
+                        y={0}
+                        width={Math.max(3, (selectionRange.length / bytes.length) * 640)}
+                        height={32}
+                        className="fill-amber-400/25 dark:fill-amber-400/25"
+                      />
+                      <rect
+                        x={(selectionRange.start / bytes.length) * 640}
+                        y={30}
+                        width={Math.max(3, (selectionRange.length / bytes.length) * 640)}
+                        height={2}
+                        className="fill-amber-500 dark:fill-amber-400"
+                      />
+                    </g>
+                  )}
+
+                  {/* Shared 192B prefix boundary marker */}
+                  {hasSharedPrefix && diff && bytes.length > 0 && (
+                    <line
+                      x1={(diff.commonPrefixBytes / bytes.length) * 640}
+                      y1={0}
+                      x2={(diff.commonPrefixBytes / bytes.length) * 640}
+                      y2={32}
+                      className="stroke-blue-600/70 dark:stroke-blue-400/70"
+                      strokeWidth={1}
+                    />
+                  )}
+
+                  {/* Cryptographic 7.5 b/B threshold line */}
+                  <line
+                    x1={0}
+                    y1={32 - (7.5 / 8) * 30}
+                    x2={640}
+                    y2={32 - (7.5 / 8) * 30}
+                    className="stroke-rose-500/50 dark:stroke-rose-400/45"
+                    strokeDasharray="3 3"
+                    strokeWidth={0.8}
+                  />
+
+                  {/* Per-block entropy bars */}
+                  {sparklineData.bars.map((bar, idx) => {
+                    const count = sparklineData.bars.length;
+                    const slotW = 640 / count;
+                    const barW = Math.max(1.2, slotW - 0.8);
+                    const h = Math.max(2, (bar.entropy / 8) * 30);
+                    const isHovered = sparkHoverIdx === idx;
+                    const colorClass =
+                      bar.entropy >= 7.3
+                        ? 'fill-rose-500/80 dark:fill-rose-400/80'
+                        : bar.entropy >= 6.0
+                          ? 'fill-amber-500/80 dark:fill-amber-400/80'
+                          : 'fill-blue-600/80 dark:fill-blue-400/80';
+                    return (
+                      <rect
+                        key={bar.start}
+                        x={idx * slotW}
+                        y={32 - h}
+                        width={barW}
+                        height={h}
+                        rx={0.5}
+                        className={`${colorClass} ${isHovered ? 'opacity-100' : 'opacity-85'}`}
+                      />
+                    );
+                  })}
+
+                  {/* Active byte anchor hairline */}
+                  {bytes.length > 0 && (
+                    <line
+                      x1={(safeOffset / bytes.length) * 640}
+                      y1={0}
+                      x2={(safeOffset / bytes.length) * 640}
+                      y2={32}
+                      className="stroke-slate-900 dark:stroke-slate-100"
+                      strokeWidth={1.2}
+                    />
+                  )}
+                </svg>
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[660px] border-collapse font-mono text-xs tabular-nums">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                    <th className="w-20 px-4 py-2">Offset</th>
+                    <th className="px-2 py-2">
+                      00 01 02 03 04 05 06 07 &nbsp; 08 09 0A 0B 0C 0D 0E 0F
+                    </th>
+                    <th className="w-40 px-2 py-2">ASCII</th>
+                    <th className="w-10 px-2 py-2 text-right">Copy</th>
+                  </tr>
+                </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {rows.map(({ offset, slice }) => {
                   const inSharedPrefix = hasSharedPrefix && diff !== null && offset < diff.commonPrefixBytes;
@@ -789,7 +1003,8 @@ export function HexInspectorView({
                   );
                 })}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         </div>
 
@@ -931,6 +1146,78 @@ export function HexInspectorView({
                   Stats JSON
                 </button>
               </div>
+
+              {/* Compact Python / C / YARA Snippet Generator */}
+              {snippetOutput && (
+                <div className="space-y-1.5 border-t border-slate-100 pt-3 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex rounded bg-slate-100 p-0.5 text-[10px] font-medium dark:bg-slate-800">
+                      {(
+                        [
+                          { id: 'python', label: 'Python' },
+                          { id: 'c', label: 'C' },
+                          { id: 'yara', label: 'YARA' },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setSnippetFormat(tab.id)}
+                          className={`rounded px-2 py-0.5 transition-colors ${
+                            snippetFormat === tab.id
+                              ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-slate-100'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(snippetOutput.code);
+                          setCopiedKey('snippet');
+                          window.setTimeout(
+                            () => setCopiedKey((prev) => (prev === 'snippet' ? null : prev)),
+                            1400
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-700 hover:text-blue-800 dark:text-blue-400"
+                      >
+                        {copiedKey === 'snippet' ? (
+                          <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        Copy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ext =
+                            snippetFormat === 'python'
+                              ? 'py'
+                              : snippetFormat === 'c'
+                                ? 'h'
+                                : 'yar';
+                          downloadTextFile(
+                            `${activeFile.name}.0x${toHex(selectionRange.start, 4)}.${ext}`,
+                            snippetOutput.code
+                          );
+                        }}
+                        className="text-[10px] font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                  <pre className="max-h-36 overflow-auto border border-slate-200 bg-slate-50 p-2 font-mono text-[10px] leading-4 text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">
+                    {snippetOutput.code}
+                  </pre>
+                </div>
+              )}
 
               {/* Save Named Range Bookmark form */}
               <form
