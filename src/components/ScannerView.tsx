@@ -8,12 +8,16 @@ import {
   RotateCcw,
   PackageSearch,
   Play,
+  Search,
+  X,
 } from 'lucide-react';
 import type { AnalyzedFile, OffsetAnnotation, PatternMatch, PatternRule } from '../types';
 import {
   DEFAULT_PATTERN_RULES,
   compilePatternRule,
+  scanFileWithQuickQuery,
   scanFileWithRule,
+  type QuickSearchMode,
 } from '../lib/scanner';
 import {
   probeDecompress,
@@ -57,6 +61,16 @@ export function ScannerView({
   const [probeLoading, setProbeLoading] = useState(false);
   const [probeResult, setProbeResult] = useState<InflateProbeResult | null>(null);
   const [sweepHits, setSweepHits] = useState<InflateProbeResult[] | null>(null);
+
+  // Dedicated ad-hoc Regex / Hex Wildcard / ASCII search state
+  const [quickMode, setQuickMode] = useState<QuickSearchMode>('hex');
+  const [quickQuery, setQuickQuery] = useState('41 D7 ?? 70');
+  const [quickCaseSensitive, setQuickCaseSensitive] = useState(false);
+  const [activeQuick, setActiveQuick] = useState<{
+    mode: QuickSearchMode;
+    query: string;
+    caseSensitive: boolean;
+  } | null>(null);
 
   const activeFile = useMemo(
     () => files.find((f) => f.id === selectedFileId) ?? files[0] ?? null,
@@ -133,6 +147,88 @@ export function ScannerView({
     downloadBytesFile(
       `${file.name}.0x${toHex(hit.offset, 4)}.${hit.ext}`,
       file.bytes.subarray(hit.offset, end)
+    );
+  };
+
+  const quickSearchResult = useMemo(() => {
+    if (!activeQuick || !activeQuick.query.trim()) {
+      return { matches: [] as PatternMatch[], error: undefined as string | undefined, truncated: false };
+    }
+    const allMatches: PatternMatch[] = [];
+    let firstError: string | undefined;
+    let truncated = false;
+    for (const file of targetFiles) {
+      const res = scanFileWithQuickQuery(
+        file,
+        activeQuick.mode,
+        activeQuick.query,
+        activeQuick.caseSensitive,
+        100
+      );
+      if (res.error && !firstError) firstError = res.error;
+      if (res.truncated) truncated = true;
+      allMatches.push(...res.matches);
+    }
+    return { matches: allMatches, error: firstError, truncated };
+  }, [activeQuick, targetFiles]);
+
+  const handleQuickSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickQuery.trim()) {
+      setActiveQuick(null);
+      return;
+    }
+    setActiveQuick({
+      mode: quickMode,
+      query: quickQuery,
+      caseSensitive: quickCaseSensitive,
+    });
+  };
+
+  const handleApplyQuickPreset = (mode: QuickSearchMode, query: string) => {
+    setQuickMode(mode);
+    setQuickQuery(query);
+    setActiveQuick({ mode, query, caseSensitive: quickCaseSensitive });
+  };
+
+  const handlePromoteQuickToRule = () => {
+    if (quickMode === 'regex' || !quickQuery.trim()) return;
+    const compiled = compilePatternRule({ mode: quickMode, pattern: quickQuery });
+    if (compiled.error) {
+      setActiveQuick({ mode: quickMode, query: quickQuery, caseSensitive: quickCaseSensitive });
+      return;
+    }
+    const rule: PatternRule = {
+      id: `custom-${Date.now()}`,
+      name: `${quickMode.toUpperCase()}: ${quickQuery.trim().slice(0, 24)}`,
+      mode: quickMode,
+      pattern: quickQuery.trim(),
+      caseSensitive: quickCaseSensitive,
+      description: 'Saved from Quick Search',
+      enabled: true,
+      isBuiltIn: false,
+    };
+    onChangeRules([rule, ...rules]);
+  };
+
+  const exportQuickCsv = () => {
+    const header = 'mode,query,file,offset_hex,offset_dec,length,matched_hex,context_ascii';
+    const rows = quickSearchResult.matches.map((m) =>
+      [
+        escapeCsvCell(activeQuick?.mode ?? quickMode),
+        escapeCsvCell(activeQuick?.query ?? quickQuery),
+        escapeCsvCell(m.fileName),
+        `0x${toHex(m.offset, 4)}`,
+        m.offset,
+        m.length,
+        escapeCsvCell(m.matchedHex),
+        escapeCsvCell(m.contextAscii),
+      ].join(',')
+    );
+    downloadTextFile(
+      'octoparse-quick-search-matches.csv',
+      [header, ...rows].join('\n'),
+      'text/csv;charset=utf-8'
     );
   };
 
@@ -223,8 +319,10 @@ export function ScannerView({
             Pattern Scanner
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-600 dark:text-slate-400">
-            Scan files using custom hex masks with <span className="font-mono">??</span> wildcards
-            or ASCII literals. Custom rules persist in <span className="font-mono">localStorage</span>.
+            Search arbitrary byte sequences with raw-byte regular expressions, hex masks with{' '}
+            <span className="font-mono">??</span> / nibble wildcards (e.g.{' '}
+            <span className="font-mono">4?</span>), or ASCII literals. Custom rules persist in{' '}
+            <span className="font-mono">localStorage</span>.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -299,6 +397,279 @@ export function ScannerView({
           </div>
         </div>
       </div>
+
+      {/* Dedicated Regex & Custom Hex Wildcard Search */}
+      <section className="border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="space-y-3 p-5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Quick Regex &amp; Hex Wildcard Search
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Run ad-hoc raw-byte regex (<span className="font-mono">\x41\xD7.\x70</span>), hex
+                wildcard masks (<span className="font-mono">41 D7 ?? 7?</span>), or ASCII queries
+                across the selected scope.
+              </p>
+            </div>
+            <div className="inline-flex shrink-0 rounded-lg bg-slate-100 p-0.5 text-[11px] font-medium dark:bg-slate-800">
+              {(
+                [
+                  ['hex', 'Hex Wildcard'],
+                  ['regex', 'Regex'],
+                  ['ascii', 'ASCII'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setQuickMode(mode)}
+                  className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                    quickMode === mode
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-slate-100'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form onSubmit={handleQuickSearchSubmit} className="flex flex-col gap-2 sm:flex-row">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={quickQuery}
+                onChange={(e) => setQuickQuery(e.target.value)}
+                aria-label="Quick byte search query"
+                placeholder={
+                  quickMode === 'hex'
+                    ? 'e.g. 41 D7 ?? 70 3? ?? 2D  or  41D7??70'
+                    : quickMode === 'regex'
+                      ? 'e.g. \\x41\\xD7.{2}\\x3F  or  [\\x20-\\x7E]{5,}'
+                      : 'e.g. Octoparse'
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-8 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              {quickQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickQuery('');
+                    setActiveQuick(null);
+                  }}
+                  aria-label="Clear search query"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {quickMode !== 'hex' && (
+              <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700 whitespace-nowrap dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={quickCaseSensitive}
+                  onChange={(e) => setQuickCaseSensitive(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-blue-700"
+                />
+                Case sensitive
+              </label>
+            )}
+
+            <button
+              type="submit"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-800 whitespace-nowrap dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              <Search className="h-3.5 w-3.5" />
+              Search
+            </button>
+
+            {quickMode !== 'regex' && (
+              <button
+                type="button"
+                onClick={handlePromoteQuickToRule}
+                disabled={!quickQuery.trim()}
+                className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Save Rule
+              </button>
+            )}
+          </form>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-slate-500 dark:text-slate-400">Examples:</span>
+            {quickMode === 'hex' &&
+              ['41 D7 ?? 70', '4? D7 ?? 7?', '00 00 ?? ??', '1F 8B 08'].map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  onClick={() => handleApplyQuickPreset('hex', ex)}
+                  className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10.5px] text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:border-blue-700 dark:hover:bg-blue-950/40"
+                >
+                  {ex}
+                </button>
+              ))}
+            {quickMode === 'regex' &&
+              ['\\x41\\xD7.{2}\\x3F', '[\\x20-\\x7E]{6,}', '[\\x00]{4,}', '\\x2D\\x70.'].map(
+                (ex) => (
+                  <button
+                    key={ex}
+                    type="button"
+                    onClick={() => handleApplyQuickPreset('regex', ex)}
+                    className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10.5px] text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:border-blue-700 dark:hover:bg-blue-950/40"
+                  >
+                    {ex}
+                  </button>
+                )
+              )}
+            {quickMode === 'ascii' &&
+              ['http', '<?xml', 'SQLite'].map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  onClick={() => handleApplyQuickPreset('ascii', ex)}
+                  className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10.5px] text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:border-blue-700 dark:hover:bg-blue-950/40"
+                >
+                  {ex}
+                </button>
+              ))}
+          </div>
+        </div>
+
+        {activeQuick && (
+          <div className="border-t border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 px-5 py-2.5 text-xs dark:bg-slate-950/60">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Quick Search Results ({quickSearchResult.matches.length})
+                </span>
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  {activeQuick.mode.toUpperCase()}: {activeQuick.query}
+                </span>
+                {quickSearchResult.truncated && (
+                  <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                    (scan capped)
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  disabled={quickSearchResult.matches.length === 0}
+                  onClick={exportQuickCsv}
+                  className="inline-flex items-center gap-1 font-medium text-blue-700 hover:text-blue-800 disabled:opacity-40 dark:text-blue-400"
+                >
+                  <Download className="h-3 w-3" />
+                  CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveQuick(null)}
+                  className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+
+            {quickSearchResult.error && (
+              <div className="border-t border-rose-200 bg-rose-50 px-5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300">
+                {quickSearchResult.error}
+              </div>
+            )}
+
+            {quickSearchResult.matches.length === 0 ? (
+              !quickSearchResult.error && (
+                <div className="px-5 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No byte sequences matched{' '}
+                  <span className="font-mono text-slate-700 dark:text-slate-300">
+                    {activeQuick.query}
+                  </span>{' '}
+                  in the scanned files.
+                </div>
+              )
+            ) : (
+              <div className="max-h-72 overflow-auto">
+                <table className="w-full min-w-[720px] border-collapse text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-50 dark:bg-slate-950">
+                    <tr className="border-b border-slate-200 font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                      <th className="px-5 py-2">File</th>
+                      <th className="px-4 py-2">Offset</th>
+                      <th className="px-4 py-2">Len</th>
+                      <th className="px-4 py-2">Matched Hex</th>
+                      <th className="px-4 py-2">Context ASCII</th>
+                      <th className="px-5 py-2 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {quickSearchResult.matches.map((m, idx) => (
+                      <tr
+                        key={`${m.fileId}-${m.offset}-${idx}`}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                      >
+                        <td className="px-5 py-2 font-mono text-slate-700 dark:text-slate-300">
+                          {m.fileName}
+                        </td>
+                        <td className="px-4 py-2 font-mono text-blue-700 tabular-nums dark:text-blue-400">
+                          0x{toHex(m.offset, 4)}
+                        </td>
+                        <td className="px-4 py-2 font-mono text-slate-500 tabular-nums dark:text-slate-400">
+                          {m.length} B
+                        </td>
+                        <td className="px-4 py-2 font-mono text-slate-800 dark:text-slate-200">
+                          {m.matchedHex}
+                        </td>
+                        <td className="px-4 py-2 font-mono text-slate-500 dark:text-slate-400">
+                          {m.contextAscii}
+                        </td>
+                        <td className="px-5 py-2 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAddAnnotation({
+                                  fileName: m.fileName,
+                                  offset: m.offset,
+                                  label: `${activeQuick.mode.toUpperCase()} match`,
+                                  category: 'Anomaly',
+                                  note: `Query "${activeQuick.query}" matched ${m.matchedHex}`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                            >
+                              <BookmarkPlus className="h-3.5 w-3.5" />
+                              Pin
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenOffsetInHex(
+                                  m.fileId,
+                                  m.offset,
+                                  m.offset + Math.max(1, m.length) - 1
+                                )
+                              }
+                              className="inline-flex items-center gap-1 font-medium text-blue-700 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+                            >
+                              Hex
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Compact Embedded Signature Carving & Zlib Inflate Probe */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
@@ -659,7 +1030,7 @@ export function ScannerView({
       <section className="overflow-x-auto border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="border-b border-slate-200 px-5 py-3 dark:border-slate-800">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Match Results ({matches.length})
+            Rule Match Results ({matches.length})
           </h2>
         </div>
         {matches.length === 0 ? (

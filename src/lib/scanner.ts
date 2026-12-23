@@ -80,47 +80,100 @@ export const DEFAULT_PATTERN_RULES: PatternRule[] = [
 ];
 
 export interface CompiledPattern {
-  values: (number | null)[]; // null means wildcard byte ??
+  values: (number | null)[]; // null means full-byte wildcard ??
+  masks: number[]; // bitmask per byte (0x00 wildcard, 0xFF exact, 0xF0/0x0F nibble)
   error?: string;
 }
+
+export type QuickSearchMode = 'hex' | 'regex' | 'ascii';
 
 export function compilePatternRule(rule: Pick<PatternRule, 'mode' | 'pattern'>): CompiledPattern {
   const raw = rule.pattern.trim();
   if (!raw) {
-    return { values: [], error: 'Pattern cannot be empty.' };
+    return { values: [], masks: [], error: 'Pattern cannot be empty.' };
   }
 
   if (rule.mode === 'ascii') {
     const bytes = new TextEncoder().encode(raw);
-    return { values: Array.from(bytes) };
+    return {
+      values: Array.from(bytes),
+      masks: Array.from(bytes, () => 0xff),
+    };
   }
 
-  // Hex mask mode: allow spaces/commas/colons between byte pairs, ?? or ** wildcards
+  // Hex mask mode: allow spaces/commas/colons between byte pairs, ?? / ** wildcards, or nibble masks (e.g. 4?, ?F)
   const cleaned = raw.replace(/[,:\-\s]+/g, ' ').trim();
   const tokens = cleaned.split(' ').filter(Boolean);
   const values: (number | null)[] = [];
+  const masks: number[] = [];
 
-  for (const tok of tokens) {
+  const pushByteToken = (tok: string): boolean => {
     if (tok === '??' || tok === '?' || tok === '**' || tok === '*') {
       values.push(null);
-      continue;
+      masks.push(0x00);
+      return true;
     }
     if (/^[0-9a-fA-F]{2}$/.test(tok)) {
       values.push(parseInt(tok, 16));
-      continue;
+      masks.push(0xff);
+      return true;
     }
-    // Support compact continuous hex string without spaces
-    if (tokens.length === 1 && tok.length % 2 === 0 && /^(?:[0-9a-fA-F]{2}|\?\?)+$/.test(tok)) {
+    if (/^[0-9a-fA-F]\?$/.test(tok)) {
+      values.push(parseInt(`${tok[0]}0`, 16));
+      masks.push(0xf0);
+      return true;
+    }
+    if (/^\?[0-9a-fA-F]$/.test(tok)) {
+      values.push(parseInt(`0${tok[1]}`, 16));
+      masks.push(0x0f);
+      return true;
+    }
+    return false;
+  };
+
+  for (const tok of tokens) {
+    if (pushByteToken(tok)) continue;
+    // Support compact continuous hex string without spaces (e.g. 41D7??70)
+    if (tokens.length === 1 && tok.length % 2 === 0 && /^(?:[0-9a-fA-F?]{2})+$/.test(tok)) {
       for (let i = 0; i < tok.length; i += 2) {
-        const pair = tok.slice(i, i + 2);
-        values.push(pair === '??' ? null : parseInt(pair, 16));
+        if (!pushByteToken(tok.slice(i, i + 2))) {
+          return {
+            values: [],
+            masks: [],
+            error: `Invalid hex pair "${tok.slice(i, i + 2)}". Use 2-digit hex or ? wildcards.`,
+          };
+        }
       }
-      return { values };
+      return { values, masks };
     }
-    return { values: [], error: `Invalid hex token "${tok}". Use 2-digit hex or ?? wildcards.` };
+    return {
+      values: [],
+      masks: [],
+      error: `Invalid hex token "${tok}". Use 2-digit hex, ??, or nibble masks like 4?.`,
+    };
   }
 
-  return { values };
+  return { values, masks };
+}
+
+function buildContextAscii(bytes: Uint8Array, offset: number, length: number): string {
+  const ctxStart = Math.max(0, offset - 6);
+  const ctxEnd = Math.min(bytes.length, offset + length + 6);
+  let ctxAscii = '';
+  for (let k = ctxStart; k < ctxEnd; k++) {
+    const ch = bytes[k];
+    ctxAscii += ch >= 0x20 && ch <= 0x7e ? String.fromCharCode(ch) : '·';
+  }
+  return ctxAscii;
+}
+
+function bytesToLatin1String(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let out = '';
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    out += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + CHUNK)));
+  }
+  return out;
 }
 
 export function scanFileWithRule(
@@ -133,6 +186,7 @@ export function scanFileWithRule(
     return { matches: [], error: compiled.error };
   }
   const needle = compiled.values;
+  const masks = compiled.masks;
   if (needle.length === 0 || file.bytes.length < needle.length) {
     return { matches: [] };
   }
@@ -145,26 +199,20 @@ export function scanFileWithRule(
     let ok = true;
     for (let j = 0; j < needle.length; j++) {
       const target = needle[j];
-      if (target === null) continue;
+      const mask = masks[j] ?? 0xff;
+      if (target === null || mask === 0x00) continue;
       let b = bytes[i + j];
       let t = target;
       if (ignoreCase) {
         if (b >= 0x41 && b <= 0x5a) b += 0x20;
         if (t >= 0x41 && t <= 0x5a) t += 0x20;
       }
-      if (b !== t) {
+      if ((b & mask) !== (t & mask)) {
         ok = false;
         break;
       }
     }
     if (ok) {
-      const ctxStart = Math.max(0, i - 6);
-      const ctxEnd = Math.min(bytes.length, i + needle.length + 6);
-      let ctxAscii = '';
-      for (let k = ctxStart; k < ctxEnd; k++) {
-        const ch = bytes[k];
-        ctxAscii += ch >= 0x20 && ch <= 0x7e ? String.fromCharCode(ch) : '·';
-      }
       matches.push({
         ruleId: rule.id,
         ruleName: rule.name,
@@ -173,11 +221,103 @@ export function scanFileWithRule(
         offset: i,
         length: needle.length,
         matchedHex: bytesToHexString(bytes.subarray(i, i + needle.length)),
-        contextAscii: ctxAscii,
+        contextAscii: buildContextAscii(bytes, i, needle.length),
       });
       if (matches.length >= maxMatches) break;
     }
   }
 
   return { matches };
+}
+
+export function scanFileWithRegex(
+  file: AnalyzedFile,
+  pattern: string,
+  caseSensitive: boolean,
+  maxMatches = 200
+): { matches: PatternMatch[]; error?: string; truncated?: boolean } {
+  const trimmed = pattern;
+  if (!trimmed.length) {
+    return { matches: [], error: 'Regex pattern cannot be empty.' };
+  }
+  if (trimmed.length > 512) {
+    return { matches: [], error: 'Regex pattern exceeds 512-character safety limit.' };
+  }
+
+  let regex: RegExp;
+  try {
+    regex = new RegExp(trimmed, caseSensitive ? 'gs' : 'gis');
+  } catch (err) {
+    return {
+      matches: [],
+      error: err instanceof Error ? err.message : 'Invalid regular expression.',
+    };
+  }
+
+  const MAX_BYTES = 2 * 1024 * 1024;
+  const truncated = file.bytes.length > MAX_BYTES;
+  const scanBytes = truncated ? file.bytes.subarray(0, MAX_BYTES) : file.bytes;
+  const haystack = bytesToLatin1String(scanBytes);
+  const matches: PatternMatch[] = [];
+  const deadline = performance.now() + 250;
+
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(haystack)) !== null) {
+    const matchLen = m[0].length;
+    if (matchLen === 0) {
+      regex.lastIndex++;
+      if (regex.lastIndex > haystack.length) break;
+      continue;
+    }
+    const offset = m.index;
+    const displayLen = Math.min(matchLen, 64);
+    matches.push({
+      ruleId: 'quick-regex',
+      ruleName: 'Regex Search',
+      fileId: file.id,
+      fileName: file.name,
+      offset,
+      length: matchLen,
+      matchedHex:
+        bytesToHexString(scanBytes.subarray(offset, offset + displayLen)) +
+        (matchLen > displayLen ? ' …' : ''),
+      contextAscii: buildContextAscii(scanBytes, offset, Math.min(matchLen, 32)),
+    });
+    if (matches.length >= maxMatches) break;
+    if (performance.now() > deadline) {
+      return {
+        matches,
+        truncated: true,
+        error: 'Search stopped early after 250 ms to keep the browser responsive.',
+      };
+    }
+  }
+
+  return { matches, truncated };
+}
+
+export function scanFileWithQuickQuery(
+  file: AnalyzedFile,
+  mode: QuickSearchMode,
+  query: string,
+  caseSensitive: boolean,
+  maxMatches = 200
+): { matches: PatternMatch[]; error?: string; truncated?: boolean } {
+  if (mode === 'regex') {
+    return scanFileWithRegex(file, query, caseSensitive, maxMatches);
+  }
+  return scanFileWithRule(
+    file,
+    {
+      id: `quick-${mode}`,
+      name: mode === 'hex' ? 'Hex Wildcard' : 'ASCII Search',
+      mode,
+      pattern: query,
+      caseSensitive,
+      description: 'Quick ad-hoc search',
+      enabled: true,
+      isBuiltIn: false,
+    },
+    maxMatches
+  );
 }
