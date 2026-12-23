@@ -147,3 +147,11 @@ export interface PatternMatch {
   matchedHex: string;
   contextAscii: string;
 }
+
+export interface PatchReportRow {
+  fileName: string;
+  offset: number;
+  originalByte: number;
+  newByte: number;
+  xorDelta: number;
+}

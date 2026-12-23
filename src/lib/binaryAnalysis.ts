@@ -5,6 +5,7 @@ import type {
   BlockStat,
   ChiSquareResult,
   OffsetAnnotation,
+  PatchReportRow,
   SavedRangeBookmark,
 } from '../types';
 
@@ -491,7 +492,8 @@ export function generateMarkdownReport(
   files: AnalyzedFile[],
   diff: BlockDiffResult | null,
   annotations: OffsetAnnotation[],
-  savedRanges: SavedRangeBookmark[] = []
+  savedRanges: SavedRangeBookmark[] = [],
+  patchRows: PatchReportRow[] = []
 ): string {
   const lines: string[] = [];
   lines.push('# Binary Forensic Report — Octoparse-Experiment');
@@ -550,6 +552,18 @@ export function generateMarkdownReport(
     }
     lines.push('');
   }
+  if (patchRows.length > 0) {
+    lines.push('## In-Memory Byte Patches');
+    lines.push('');
+    lines.push('| File | Offset | Original | Patched | XOR Delta |');
+    lines.push('| --- | --- | --- | --- | --- |');
+    for (const p of patchRows) {
+      lines.push(
+        `| \`${p.fileName}\` | \`0x${toHex(p.offset, 4)}\` | \`0x${toHex(p.originalByte)}\` | \`0x${toHex(p.newByte)}\` | \`0x${toHex(p.xorDelta)}\` |`
+      );
+    }
+    lines.push('');
+  }
   return lines.join('\n');
 }
 
@@ -592,7 +606,8 @@ export function generateHtmlReport(
   files: AnalyzedFile[],
   diff: BlockDiffResult | null,
   annotations: OffsetAnnotation[],
-  savedRanges: SavedRangeBookmark[] = []
+  savedRanges: SavedRangeBookmark[] = [],
+  patchRows: PatchReportRow[] = []
 ): string {
   const otdFiles = files.filter((f) => f.name.toLowerCase().endsWith('.otd'));
   const fileRows = files
@@ -663,6 +678,26 @@ export function generateHtmlReport(
           </tbody>
         </table>`;
 
+  const patchesHtml =
+    patchRows.length === 0
+      ? '<p class="muted">No in-memory byte patches were present when this report was exported.</p>'
+      : `<table>
+          <thead><tr><th>File</th><th>Offset</th><th>Original</th><th>Patched</th><th>XOR Delta</th></tr></thead>
+          <tbody>
+            ${patchRows
+              .map(
+                (p) => `<tr>
+                  <td class="mono">${escapeHtml(p.fileName)}</td>
+                  <td class="mono">0x${toHex(p.offset, 4)}</td>
+                  <td class="mono">0x${toHex(p.originalByte)}</td>
+                  <td class="mono"><strong>0x${toHex(p.newByte)}</strong></td>
+                  <td class="mono">0x${toHex(p.xorDelta)}</td>
+                </tr>`
+              )
+              .join('\n')}
+          </tbody>
+        </table>`;
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -714,6 +749,8 @@ export function generateHtmlReport(
   ${annotationsHtml}
   <h2>Saved Byte Ranges (${savedRanges.length})</h2>
   ${rangesHtml}
+  <h2>In-Memory Byte Patches (${patchRows.length})</h2>
+  ${patchesHtml}
 </main>
 </body>
 </html>`;

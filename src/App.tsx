@@ -51,7 +51,7 @@ import { OverviewView } from './components/OverviewView';
 import { HeatmapView } from './components/HeatmapView';
 import { ByteMapsView } from './components/ByteMapsView';
 import { HexInspectorView } from './components/HexInspectorView';
-import type { BytePatchMap } from './lib/hexPatch';
+import { buildPatchReportRows, type BytePatchMap } from './lib/hexPatch';
 import { CryptanalysisView } from './components/CryptanalysisView';
 import { ScannerView } from './components/ScannerView';
 import { BinaryDiffView } from './components/BinaryDiffView';
@@ -362,8 +362,13 @@ export function App() {
     }
   };
 
+  const patchReportRows = useMemo(
+    () => buildPatchReportRows(files, filePatchStates),
+    [files, filePatchStates]
+  );
+
   const handleExportHtml = () => {
-    const html = generateHtmlReport(files, pairDiff, annotations, savedRanges);
+    const html = generateHtmlReport(files, pairDiff, annotations, savedRanges, patchReportRows);
     downloadTextFile(
       'octoparse-experiment-forensic-report.html',
       html,
@@ -372,7 +377,7 @@ export function App() {
   };
 
   const handleExportMarkdown = () => {
-    const md = generateMarkdownReport(files, pairDiff, annotations, savedRanges);
+    const md = generateMarkdownReport(files, pairDiff, annotations, savedRanges, patchReportRows);
     downloadTextFile(
       'octoparse-experiment-forensic-report.md',
       md,
@@ -745,6 +750,7 @@ export function App() {
                     pairLabel={pairLabel}
                     annotations={annotations}
                     savedRanges={savedRanges}
+                    patchRows={patchReportRows}
                     onRemoveAnnotation={handleRemoveAnnotation}
                     onRemoveRange={handleRemoveRange}
                     onSelectFileAndNavigate={handleSelectFileAndNavigate}

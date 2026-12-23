@@ -4,6 +4,7 @@ import type {
   BlockDiffResult,
   NavSection,
   OffsetAnnotation,
+  PatchReportRow,
   SavedRangeBookmark,
 } from '../types';
 import {
@@ -22,6 +23,7 @@ interface OverviewViewProps {
   pairLabel: string;
   annotations: OffsetAnnotation[];
   savedRanges: SavedRangeBookmark[];
+  patchRows?: PatchReportRow[];
   onRemoveAnnotation: (id: string) => void;
   onRemoveRange: (id: string) => void;
   onSelectFileAndNavigate: (fileId: string, section: NavSection) => void;
@@ -38,6 +40,7 @@ export function OverviewView({
   pairLabel,
   annotations,
   savedRanges,
+  patchRows = [],
   onRemoveAnnotation,
   onRemoveRange,
   onSelectFileAndNavigate,
@@ -76,6 +79,13 @@ export function OverviewView({
       })),
       annotations,
       savedRanges,
+      inMemoryPatches: patchRows.map((p) => ({
+        file: p.fileName,
+        offsetHex: `0x${toHex(p.offset, 4)}`,
+        originalHex: `0x${toHex(p.originalByte)}`,
+        patchedHex: `0x${toHex(p.newByte)}`,
+        xorDeltaHex: `0x${toHex(p.xorDelta)}`,
+      })),
     };
     downloadTextFile(
       'octoparse-experiment-forensic-report.json',
@@ -85,7 +95,7 @@ export function OverviewView({
   };
 
   const exportMarkdownReport = () => {
-    const md = generateMarkdownReport(files, diff, annotations, savedRanges);
+    const md = generateMarkdownReport(files, diff, annotations, savedRanges, patchRows);
     downloadTextFile(
       'octoparse-experiment-forensic-report.md',
       md,
@@ -94,7 +104,7 @@ export function OverviewView({
   };
 
   const exportHtmlReport = () => {
-    const html = generateHtmlReport(files, diff, annotations, savedRanges);
+    const html = generateHtmlReport(files, diff, annotations, savedRanges, patchRows);
     downloadTextFile(
       'octoparse-experiment-forensic-report.html',
       html,
