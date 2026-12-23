@@ -9,6 +9,10 @@ import {
   Bookmark,
   Trash2,
   Download,
+  Pencil,
+  Undo2,
+  Redo2,
+  RotateCcw,
 } from 'lucide-react';
 import type {
   AnalyzedFile,
@@ -32,6 +36,23 @@ import {
 } from '../lib/binaryAnalysis';
 import { decodeAtOffset, sliceToPrintableAscii, xorTransform } from '../lib/cryptanalysis';
 import { generateSliceSnippet, type SnippetFormat } from '../lib/snippetExport';
+import {
+  applyBytePatches,
+  exportPatchesAsIps,
+  exportPatchesAsJson,
+  exportPatchesAsTextDiff,
+  getSortedPatchEntries,
+  parseHexByteInput,
+  type BytePatchMap,
+} from '../lib/hexPatch';
+
+export interface FilePatchState {
+  patches: BytePatchMap;
+  undo: BytePatchMap[];
+  redo: BytePatchMap[];
+}
+
+const EMPTY_PATCH_STATE: FilePatchState = { patches: {}, undo: [], redo: [] };
 
 interface HexInspectorViewProps {
   files: AnalyzedFile[];
@@ -45,6 +66,8 @@ interface HexInspectorViewProps {
   savedRanges: SavedRangeBookmark[];
   onAddRange: (entry: Omit<SavedRangeBookmark, 'id' | 'createdAt'>) => void;
   onRemoveRange: (id: string) => void;
+  patchState?: FilePatchState;
+  onChangePatchState?: (fileId: string, next: FilePatchState) => void;
 }
 
 const BYTES_PER_ROW = 16;
@@ -70,6 +93,8 @@ export function HexInspectorView({
   savedRanges,
   onAddRange,
   onRemoveRange,
+  patchState,
+  onChangePatchState,
 }: HexInspectorViewProps) {
   const [page, setPage] = useState(0);
   const [jumpInput, setJumpInput] = useState('');
@@ -95,12 +120,132 @@ export function HexInspectorView({
   const [quickXorKey, setQuickXorKey] = useState(0x00);
   const [sparkHoverIdx, setSparkHoverIdx] = useState<number | null>(null);
 
+  // In-memory hex editor state (non-destructive overlay)
+  const [editMode, setEditMode] = useState(false);
+  const [editByteInput, setEditByteInput] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [localPatchStates, setLocalPatchStates] = useState<Record<string, FilePatchState>>({});
+
   const activeFile = files.find((f) => f.id === selectedFileId) ?? files[0];
-  const bytes = activeFile?.bytes ?? new Uint8Array();
+  const activePatchState: FilePatchState =
+    patchState ?? (activeFile ? localPatchStates[activeFile.id] : undefined) ?? EMPTY_PATCH_STATE;
+  const originalBytes = useMemo(() => activeFile?.bytes ?? new Uint8Array(), [activeFile]);
+  const bytes = useMemo(
+    () => applyBytePatches(originalBytes, activePatchState.patches),
+    [originalBytes, activePatchState.patches]
+  );
+  const patchEntries = useMemo(
+    () => getSortedPatchEntries(originalBytes, activePatchState.patches),
+    [originalBytes, activePatchState.patches]
+  );
   const totalRows = Math.max(1, Math.ceil(bytes.length / BYTES_PER_ROW));
   const totalPages = Math.max(1, Math.ceil(totalRows / ROWS_PER_PAGE));
   const safePage = Math.min(page, totalPages - 1);
   const safeOffset = Math.min(highlightOffset, Math.max(0, bytes.length - 1));
+
+  useEffect(() => {
+    if (bytes.length > 0) {
+      setEditByteInput(toHex(bytes[safeOffset]));
+      setEditError(null);
+    }
+  }, [safeOffset, bytes]);
+
+  const updatePatchState = (next: FilePatchState) => {
+    if (!activeFile) return;
+    if (onChangePatchState) {
+      onChangePatchState(activeFile.id, next);
+    } else {
+      setLocalPatchStates((prev) => ({ ...prev, [activeFile.id]: next }));
+    }
+  };
+
+  const commitByteChange = (offset: number, newVal: number, advance = false) => {
+    if (!activeFile || offset < 0 || offset >= originalBytes.length) return;
+    const clean = newVal & 0xff;
+    const nextPatches: BytePatchMap = { ...activePatchState.patches };
+    if (clean === originalBytes[offset]) {
+      delete nextPatches[offset];
+    } else {
+      nextPatches[offset] = clean;
+    }
+    const prevVal = bytes[offset];
+    if (prevVal === clean) {
+      if (advance && offset + 1 < originalBytes.length) {
+        const nextOff = offset + 1;
+        setHighlightOffset(nextOff);
+        setPage(Math.floor(Math.floor(nextOff / BYTES_PER_ROW) / ROWS_PER_PAGE));
+      }
+      return;
+    }
+    updatePatchState({
+      patches: nextPatches,
+      undo: [...activePatchState.undo.slice(-49), activePatchState.patches],
+      redo: [],
+    });
+    if (advance && offset + 1 < originalBytes.length) {
+      const nextOff = offset + 1;
+      setHighlightOffset(nextOff);
+      setPage(Math.floor(Math.floor(nextOff / BYTES_PER_ROW) / ROWS_PER_PAGE));
+    }
+  };
+
+  const handleApplyByteEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseHexByteInput(editByteInput);
+    if (parsed === null) {
+      setEditError('Enter hex 00–FF');
+      return;
+    }
+    setEditError(null);
+    commitByteChange(safeOffset, parsed, true);
+  };
+
+  const handleFillRangeZero = () => {
+    if (!activeFile || !selectionRange) return;
+    const nextPatches: BytePatchMap = { ...activePatchState.patches };
+    let changed = false;
+    const end = Math.min(selectionRange.end, selectionRange.start + 4095);
+    for (let i = selectionRange.start; i <= end; i++) {
+      if (bytes[i] !== 0x00) changed = true;
+      if (originalBytes[i] === 0x00) delete nextPatches[i];
+      else nextPatches[i] = 0x00;
+    }
+    if (!changed) return;
+    updatePatchState({
+      patches: nextPatches,
+      undo: [...activePatchState.undo.slice(-49), activePatchState.patches],
+      redo: [],
+    });
+  };
+
+  const handleUndoPatch = () => {
+    if (activePatchState.undo.length === 0) return;
+    const previous = activePatchState.undo[activePatchState.undo.length - 1];
+    updatePatchState({
+      patches: previous,
+      undo: activePatchState.undo.slice(0, -1),
+      redo: [activePatchState.patches, ...activePatchState.redo.slice(0, 49)],
+    });
+  };
+
+  const handleRedoPatch = () => {
+    if (activePatchState.redo.length === 0) return;
+    const next = activePatchState.redo[0];
+    updatePatchState({
+      patches: next,
+      undo: [...activePatchState.undo.slice(-49), activePatchState.patches],
+      redo: activePatchState.redo.slice(1),
+    });
+  };
+
+  const handleRevertAllPatches = () => {
+    if (patchEntries.length === 0) return;
+    updatePatchState({
+      patches: {},
+      undo: [...activePatchState.undo.slice(-49), activePatchState.patches],
+      redo: [],
+    });
+  };
 
   useEffect(() => {
     const handleMouseUp = () => setIsDragging(false);
@@ -486,7 +631,30 @@ export function HexInspectorView({
             Hex Dump &amp; Data Decoder
           </h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setEditMode((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              editMode
+                ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-500 dark:bg-emerald-600'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            {editMode ? 'Editing' : 'Edit Mode'}
+            {patchEntries.length > 0 && (
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums ${
+                  editMode
+                    ? 'bg-emerald-800/70 text-white'
+                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                }`}
+              >
+                {patchEntries.length}
+              </span>
+            )}
+          </button>
           <label
             htmlFor="hex-file-select"
             className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap"
@@ -507,6 +675,156 @@ export function HexInspectorView({
           </select>
         </div>
       </div>
+
+      {/* Compact In-Memory Hex Editor & Patch Export Bar */}
+      {(editMode || patchEntries.length > 0) && (
+        <div className="flex flex-col gap-3 border border-emerald-200 bg-emerald-50/55 px-4 py-3 dark:border-emerald-900/60 dark:bg-emerald-950/25 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+              0x{toHex(safeOffset, 4)}
+            </span>
+            <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+              orig {toHex(originalBytes[safeOffset] ?? 0)} → cur {toHex(bytes[safeOffset] ?? 0)}
+            </span>
+            <form onSubmit={handleApplyByteEdit} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={editByteInput}
+                onChange={(e) => {
+                  setEditByteInput(e.target.value.slice(0, 4));
+                  setEditError(null);
+                }}
+                aria-label="New byte hex value"
+                placeholder="4F"
+                className="w-16 rounded-md border border-emerald-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus:border-emerald-600 focus:outline-none dark:border-emerald-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                className="rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-800 whitespace-nowrap dark:bg-emerald-600 dark:hover:bg-emerald-500"
+              >
+                Write Byte
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={() => commitByteChange(safeOffset, (bytes[safeOffset] ?? 0) - 1)}
+              className="rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-[11px] text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              title="Decrement byte by 1"
+            >
+              -1
+            </button>
+            <button
+              type="button"
+              onClick={() => commitByteChange(safeOffset, (bytes[safeOffset] ?? 0) + 1)}
+              className="rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-[11px] text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              title="Increment byte by 1"
+            >
+              +1
+            </button>
+            {selectionRange && (
+              <button
+                type="button"
+                onClick={handleFillRangeZero}
+                className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                Zero Range
+              </button>
+            )}
+            {editError && (
+              <span className="text-[11px] font-medium text-rose-700 dark:text-rose-400">
+                {editError}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 font-mono text-[11px] text-emerald-800 tabular-nums dark:text-emerald-300">
+              {patchEntries.length} modified
+            </span>
+            <button
+              type="button"
+              disabled={activePatchState.undo.length === 0}
+              onClick={handleUndoPatch}
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              title="Undo last byte edit"
+            >
+              <Undo2 className="h-3 w-3" />
+              Undo
+            </button>
+            <button
+              type="button"
+              disabled={activePatchState.redo.length === 0}
+              onClick={handleRedoPatch}
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              title="Redo byte edit"
+            >
+              <Redo2 className="h-3 w-3" />
+              Redo
+            </button>
+            <button
+              type="button"
+              disabled={patchEntries.length === 0}
+              onClick={handleRevertAllPatches}
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-rose-400"
+              title="Revert all in-memory edits"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Revert
+            </button>
+            <span className="mx-1 h-4 w-px bg-emerald-300/70 dark:bg-emerald-800" />
+            <button
+              type="button"
+              disabled={patchEntries.length === 0}
+              onClick={() => downloadBytesFile(`${activeFile.name}.patched.bin`, bytes)}
+              className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-white px-2 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100/70 disabled:opacity-40 whitespace-nowrap dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-300"
+            >
+              <Download className="h-3 w-3" />
+              Patched .bin
+            </button>
+            <button
+              type="button"
+              disabled={patchEntries.length === 0}
+              onClick={() =>
+                downloadBytesFile(
+                  `${activeFile.name}.ips`,
+                  exportPatchesAsIps(originalBytes, activePatchState.patches)
+                )
+              }
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              IPS
+            </button>
+            <button
+              type="button"
+              disabled={patchEntries.length === 0}
+              onClick={() =>
+                downloadTextFile(
+                  `${activeFile.name}.patch.json`,
+                  exportPatchesAsJson(activeFile.name, originalBytes, activePatchState.patches),
+                  'application/json'
+                )
+              }
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              JSON
+            </button>
+            <button
+              type="button"
+              disabled={patchEntries.length === 0}
+              onClick={() =>
+                downloadTextFile(
+                  `${activeFile.name}.patch.txt`,
+                  exportPatchesAsTextDiff(activeFile.name, originalBytes, activePatchState.patches),
+                  'text/plain'
+                )
+              }
+              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              Diff .txt
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Search / Jump / Pagination toolbar */}
       <div className="flex flex-col gap-3 border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:flex-row lg:items-center lg:justify-between">
@@ -955,6 +1273,13 @@ export function HexInspectorView({
                               absolute >= selectionRange.start &&
                               absolute <= selectionRange.end;
                             const isPinned = pinnedByteSet.has(absolute);
+                            const isModified =
+                              exists &&
+                              Object.prototype.hasOwnProperty.call(
+                                activePatchState.patches,
+                                absolute
+                              ) &&
+                              activePatchState.patches[absolute] !== originalBytes[absolute];
                             return (
                               <span
                                 key={i}
@@ -962,18 +1287,25 @@ export function HexInspectorView({
                                   exists && handleByteMouseDown(absolute, e.shiftKey)
                                 }
                                 onMouseEnter={() => exists && handleByteMouseEnter(absolute)}
+                                title={
+                                  isModified
+                                    ? `Modified: 0x${toHex(originalBytes[absolute])} → 0x${toHex(slice[i])}`
+                                    : undefined
+                                }
                                 className={`inline-block w-[1.25rem] cursor-pointer select-none rounded-sm text-center ${
                                   i === 8 ? 'ml-1.5' : ''
                                 } ${
                                   isAnchor
-                                    ? 'bg-amber-300 font-semibold text-slate-950 dark:bg-amber-400'
-                                    : inSelection
-                                      ? 'bg-amber-100 font-medium text-slate-900 dark:bg-amber-500/30 dark:text-amber-100'
-                                      : isPinned
-                                        ? 'bg-blue-200/80 font-semibold text-blue-950 dark:bg-blue-500/40 dark:text-blue-100'
-                                        : exists
-                                          ? 'hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
-                                          : 'text-slate-300 dark:text-slate-700'
+                                    ? 'bg-amber-300 font-semibold text-slate-950 ring-1 ring-slate-900/50 dark:bg-amber-400 dark:ring-white/60'
+                                    : isModified
+                                      ? 'bg-emerald-100 font-semibold text-emerald-900 ring-1 ring-emerald-500/60 dark:bg-emerald-900/55 dark:text-emerald-200 dark:ring-emerald-400/60'
+                                      : inSelection
+                                        ? 'bg-amber-100 font-medium text-slate-900 dark:bg-amber-500/30 dark:text-amber-100'
+                                        : isPinned
+                                          ? 'bg-blue-200/80 font-semibold text-blue-950 dark:bg-blue-500/40 dark:text-blue-100'
+                                          : exists
+                                            ? 'hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
+                                            : 'text-slate-300 dark:text-slate-700'
                                 }`}
                               >
                                 {exists ? toHex(slice[i]) : '  '}

@@ -93,6 +93,26 @@ export function compilePatternRule(rule: Pick<PatternRule, 'mode' | 'pattern'>):
     return { values: [], masks: [], error: 'Pattern cannot be empty.' };
   }
 
+  if (rule.mode === 'regex') {
+    if (raw.length > 512) {
+      return {
+        values: [],
+        masks: [],
+        error: 'Regex pattern exceeds 512-character safety limit.',
+      };
+    }
+    try {
+      new RegExp(raw, 'gs');
+      return { values: [], masks: [] };
+    } catch (err) {
+      return {
+        values: [],
+        masks: [],
+        error: err instanceof Error ? err.message : 'Invalid regular expression.',
+      };
+    }
+  }
+
   if (rule.mode === 'ascii') {
     const bytes = new TextEncoder().encode(raw);
     return {
@@ -181,6 +201,18 @@ export function scanFileWithRule(
   rule: PatternRule,
   maxMatches = 200
 ): { matches: PatternMatch[]; error?: string } {
+  if (rule.mode === 'regex') {
+    const res = scanFileWithRegex(file, rule.pattern, Boolean(rule.caseSensitive), maxMatches);
+    return {
+      error: res.error,
+      matches: res.matches.map((m) => ({
+        ...m,
+        ruleId: rule.id,
+        ruleName: rule.name,
+      })),
+    };
+  }
+
   const compiled = compilePatternRule(rule);
   if (compiled.error) {
     return { matches: [], error: compiled.error };

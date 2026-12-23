@@ -50,7 +50,7 @@ export function ScannerView({
 }: ScannerViewProps) {
   const [scope, setScope] = useState<'all' | 'selected'>('all');
   const [newName, setNewName] = useState('');
-  const [newMode, setNewMode] = useState<'hex' | 'ascii'>('hex');
+  const [newMode, setNewMode] = useState<'hex' | 'ascii' | 'regex'>('hex');
   const [newPattern, setNewPattern] = useState('');
   const [newCaseSensitive, setNewCaseSensitive] = useState(false);
   const [newDesc, setNewDesc] = useState('');
@@ -192,19 +192,23 @@ export function ScannerView({
   };
 
   const handlePromoteQuickToRule = () => {
-    if (quickMode === 'regex' || !quickQuery.trim()) return;
+    if (!quickQuery.trim()) return;
     const compiled = compilePatternRule({ mode: quickMode, pattern: quickQuery });
     if (compiled.error) {
       setActiveQuick({ mode: quickMode, query: quickQuery, caseSensitive: quickCaseSensitive });
       return;
     }
+    const label = quickMode === 'regex' ? 'REGEX' : quickMode.toUpperCase();
     const rule: PatternRule = {
       id: `custom-${Date.now()}`,
-      name: `${quickMode.toUpperCase()}: ${quickQuery.trim().slice(0, 24)}`,
+      name: `${label}: ${quickQuery.trim().slice(0, 24)}`,
       mode: quickMode,
       pattern: quickQuery.trim(),
       caseSensitive: quickCaseSensitive,
-      description: 'Saved from Quick Search',
+      description:
+        quickMode === 'regex'
+          ? 'Saved raw-byte regex from Quick Search'
+          : 'Saved from Quick Search',
       enabled: true,
       isBuiltIn: false,
     };
@@ -488,17 +492,15 @@ export function ScannerView({
               Search
             </button>
 
-            {quickMode !== 'regex' && (
-              <button
-                type="button"
-                onClick={handlePromoteQuickToRule}
-                disabled={!quickQuery.trim()}
-                className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Save Rule
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handlePromoteQuickToRule}
+              disabled={!quickQuery.trim()}
+              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Save Rule
+            </button>
           </form>
 
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -968,16 +970,17 @@ export function ScannerView({
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={newMode}
-              onChange={(e) => setNewMode(e.target.value as 'hex' | 'ascii')}
+              onChange={(e) => setNewMode(e.target.value as 'hex' | 'ascii' | 'regex')}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             >
               <option value="hex">Hex Mask</option>
+              <option value="regex">Regex (Raw Bytes)</option>
               <option value="ascii">ASCII Text</option>
             </select>
-            {newMode === 'ascii' && (
+            {newMode !== 'hex' && (
               <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
                 <input
                   type="checkbox"
@@ -991,13 +994,24 @@ export function ScannerView({
           </div>
           <div>
             <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Pattern {newMode === 'hex' ? '(supports ?? wildcards)' : '(literal string)'}
+              Pattern{' '}
+              {newMode === 'hex'
+                ? '(supports ?? and nibble wildcards)'
+                : newMode === 'regex'
+                  ? '(raw-byte JS regex, e.g. \\x41\\xD7.)'
+                  : '(literal string)'}
             </label>
             <input
               type="text"
               value={newPattern}
               onChange={(e) => setNewPattern(e.target.value)}
-              placeholder={newMode === 'hex' ? '41 D7 ?? 70 3F ??' : 'Octoparse'}
+              placeholder={
+                newMode === 'hex'
+                  ? '41 D7 ?? 70 3F ??'
+                  : newMode === 'regex'
+                    ? '\\x41\\xD7.{2}\\x3F'
+                    : 'Octoparse'
+              }
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>

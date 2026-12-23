@@ -209,7 +209,7 @@ export function parseWorkspaceSnapshot(raw: string): {
         'pattern' in item
       ) {
         const rec = item as Partial<PatternRule>;
-        if (rec.mode !== 'hex' && rec.mode !== 'ascii') continue;
+        if (rec.mode !== 'hex' && rec.mode !== 'ascii' && rec.mode !== 'regex') continue;
         clean.push({
           id:
             typeof rec.id === 'string' && rec.id

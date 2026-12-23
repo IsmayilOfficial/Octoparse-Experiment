@@ -129,7 +129,7 @@ export interface WorkflowTemplate {
 export interface PatternRule {
   id: string;
   name: string;
-  mode: 'hex' | 'ascii';
+  mode: 'hex' | 'ascii' | 'regex';
   pattern: string;
   caseSensitive?: boolean;
   description: string;

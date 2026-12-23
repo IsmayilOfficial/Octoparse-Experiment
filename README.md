@@ -1,6 +1,6 @@
 # Octoparse-Experiment — Binary Forensic Inspector
 
-A client-side binary forensic analysis workspace built around the imported `IsmayilOfficial/Octoparse-Experiment` repository. Because both `.otd` files are encrypted Octoparse Desktop task definitions with no runnable web source code, this tool provides browser-local inspection, synchronized 3-pane hex diffing, side-by-side saved range comparison, deep File A vs File B statistical charts, 2D byte digraph & Hilbert spatial maps, Kasiski repeating-key XOR analysis, a chained transform & decoding recipe lab, embedded signature carving with zlib/deflate/gzip inflate probing, inline block entropy sparklines, Python/C/YARA slice snippet export, entropy heatmaps, pattern scanning, reusable byte-range bookmarks, and multi-file comparison.
+A client-side binary forensic analysis workspace built around the imported `IsmayilOfficial/Octoparse-Experiment` repository. Because both `.otd` files are encrypted Octoparse Desktop task definitions with no runnable web source code, this tool provides browser-local inspection, non-destructive in-memory hex editing with undo/redo and IPS/JSON/text patch export, synchronized 3-pane hex diffing, side-by-side saved range comparison, deep File A vs File B statistical charts, 2D byte digraph & Hilbert spatial maps, Kasiski repeating-key XOR analysis, a chained transform & decoding recipe lab, raw-byte regex & hex wildcard scanning with persistent custom rules, embedded signature carving with zlib/deflate/gzip inflate probing, inline block entropy sparklines, Python/C/YARA slice snippet export, entropy heatmaps, reusable byte-range bookmarks, and multi-file comparison.
 
 All analysis runs locally in the browser with `localStorage` persistence—no backend or external uploads required.
 
@@ -27,18 +27,22 @@ Visualize adjacent byte transitions (`b[i] → b[i+1]`) across a 256×256 therma
 
 ![2D Byte Digraph and Hilbert Space-Filling Map showing uniform encrypted distribution](docs/screenshots/byte-maps.png)
 
-### Hex Dump, Block Entropy Sparkline, Snippets & Data Decoder
-Click-and-drag, `Shift + Click`, enter `Start`/`End`/`Length`, use `-16`/`-1`/`+1`/`+16` end nudges, or apply quick presets to inspect any byte slice. An inline **Block Entropy Sparkline** directly above the offset header highlights cryptographic vs. structured regions at a glance, and highlighted slices compute live Shannon entropy, CRC32 (IEEE), Adler-32, SHA-256, Chi-square, unique/null/ASCII percentages, save as reusable named range bookmarks, and export ready-to-paste **Python**, **C**, and **YARA** snippets.
+### Hex Dump, In-Memory Hex Editor, Sparkline & Snippets
+Click-and-drag, `Shift + Click`, enter `Start`/`End`/`Length`, use `-16`/`-1`/`+1`/`+16` end nudges, or apply quick presets to inspect any byte slice. Toggle **Edit Mode** for non-destructive in-memory byte editing with emerald diff highlights, Undo/Redo, Revert, and **Patched `.bin`**, **IPS**, **JSON**, or **Diff `.txt`** patch export. An inline **Block Entropy Sparkline** directly above the offset header highlights cryptographic vs. structured regions at a glance, and highlighted slices compute live Shannon entropy, CRC32 (IEEE), Adler-32, SHA-256, Chi-square, unique/null/ASCII percentages, save as reusable named range bookmarks, and export ready-to-paste **Python**, **C**, and **YARA** snippets.
 
 ![Hex Inspector with inline block entropy sparkline, highlighted 192-byte prefix, checksums, bookmark form, and YARA snippet export](docs/screenshots/hex-range-selection.png)
+
+![In-memory Hex Editor showing modified bytes highlighted in emerald, undo/redo controls, and Patched .bin / IPS / JSON / Diff .txt exports](docs/screenshots/hex-editor.png)
 
 ### Entropy & Diff Heatmap (Dark Mode)
 Visualize per-block Shannon entropy, block match/divergence, and byte-delta magnitude alongside an interactive sliding window entropy chart (`64B`–`512B` window, `16B`–`64B` step) with ciphertext/compressed threshold bands, File B overlay, and annotation markers.
 
 ![Dark mode Entropy Heatmap and Sliding Window Entropy Chart comparing the two .otd files](docs/screenshots/heatmap-dark.png)
 
-### Embedded Signatures, Carver & Zlib Inflate Probe
-Scan files for embedded container/archive magic headers (PNG, ZIP, Gzip, Zlib, PDF, SQLite, ELF, PE, etc.), carve matched payloads as downloadable `.bin` files, and run browser-native `zlib` / `raw deflate` / `gzip` decompression probes at any offset.
+### Pattern Scanner, Raw-Byte Regex Search & Signature Carver
+Run ad-hoc raw-byte regular expressions (`\x41\xD7.{2}\x3F`), hex masks with `??` or nibble wildcards (`4?`), or ASCII queries—and save any of them as persistent `localStorage` rules (also preserved in JSON workspace snapshots). Includes embedded container/archive magic header detection (PNG, ZIP, Gzip, Zlib, PDF, SQLite, ELF, PE, etc.), `.bin` carving, and browser-native `zlib` / `raw deflate` / `gzip` inflate probes.
+
+![Pattern Scanner with Quick Regex & Hex Wildcard Search, live matches, saved REGEX rule, and Embedded Signatures Carver](docs/screenshots/scanner-regex-search.png)
 
 ![Pattern Scanner with Embedded Signatures & Carver and Zlib/Deflate/Gzip Inflate Probe](docs/screenshots/scanner-carver.png)
 
@@ -79,8 +83,9 @@ Both original `.otd` files remain unmodified in the repository root and in `publ
 - **Synchronized 3-pane hex diff, range compare & deep stats**: Compare File A, File B, and `A ⊕ B` XOR delta side-by-side with `Prev Diff` / `Next Diff` span navigation, compare any two saved byte ranges aligned from byte `+0x000`, and inspect Pearson correlation, XOR entropy, mod-16 lane entropy, and Hamming distance charts.
 - **2D Byte Digraph & Hilbert Map**: Render 256×256 byte-pair transition density plots (with CSV export) and clickable Hilbert space-filling curves (`Byte Class`, `Byte Value`, `Diff vs B`).
 - **Kasiski, Repeating-Key XOR & Chained Transform Recipe Lab**: Rank candidate key lengths (2–24 bytes), test repeating keys, and chain persisted transform steps (`XOR`, `ADD`, `SUB`, `ROL`, `NOT`, `Reverse`, `Swap16`, `Base64`, `Hex`, `Zlib`/`Deflate`/`Gzip`) with per-step entropy/CRC32 tracking and `.bin` export.
+- **In-memory hex editor & patch export**: Edit bytes non-destructively inside Hex & Decoder with undo/redo, zero-range fill, live recalculated checksums/entropy, modified byte highlights, and export to patched `.bin`, binary **IPS**, **JSON**, or human-readable diff `.txt`.
 - **Granular byte range selection, sparkline & code snippets**: View an inline Block Entropy Sparkline directly above the Hex Inspector offset header, select any slice, save named bookmarks, and generate copy-ready **Python**, **C**, and **YARA** snippets.
-- **Embedded signature carving & pattern scanner**: Search files with built-in/custom hex masks (supporting `??` wildcards) and ASCII literals, carve embedded file signatures, and run `zlib` / `raw deflate` / `gzip` inflate probes at any offset.
+- **Regex, hex wildcard & signature carving scanner**: Run quick raw-byte regex, hex wildcard (including nibble masks like `4?`), or ASCII searches, save any mode as persistent rules, carve embedded file signatures, and run `zlib` / `raw deflate` / `gzip` inflate probes at any offset.
 - **Bookmarks drawer & `Cmd/Ctrl+K` quick jump**: Search and filter saved offset annotations and named byte ranges, jump straight to offsets (e.g., `0x00C0`), toggle theme, or trigger exports from the keyboard.
 - **Workspace snapshot & forensic reports**: Import/export full JSON workspace snapshots, or export standalone HTML (with inline SVG histograms), Markdown, and JSON reports including saved offset annotations and saved byte range tables.
 - **Light & dark themes**: Persisted class-based theme toggle across all views.

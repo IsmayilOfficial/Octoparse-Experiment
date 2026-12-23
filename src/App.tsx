@@ -51,6 +51,7 @@ import { OverviewView } from './components/OverviewView';
 import { HeatmapView } from './components/HeatmapView';
 import { ByteMapsView } from './components/ByteMapsView';
 import { HexInspectorView } from './components/HexInspectorView';
+import type { BytePatchMap } from './lib/hexPatch';
 import { CryptanalysisView } from './components/CryptanalysisView';
 import { ScannerView } from './components/ScannerView';
 import { BinaryDiffView } from './components/BinaryDiffView';
@@ -164,6 +165,11 @@ export function App() {
     }
     return DEFAULT_WORKFLOW_TEMPLATES;
   });
+
+  // Non-destructive in-memory byte patch states (keyed by fileId)
+  const [filePatchStates, setFilePatchStates] = useState<
+    Record<string, { patches: BytePatchMap; undo: BytePatchMap[]; redo: BytePatchMap[] }>
+  >({});
 
   const showToast = (kind: 'ok' | 'error', message: string) => {
     setToast({ kind, message });
@@ -782,6 +788,10 @@ export function App() {
                     savedRanges={savedRanges}
                     onAddRange={handleAddRange}
                     onRemoveRange={handleRemoveRange}
+                    patchState={filePatchStates[selectedFileId]}
+                    onChangePatchState={(fileId, next) =>
+                      setFilePatchStates((prev) => ({ ...prev, [fileId]: next }))
+                    }
                   />
                 )}
                 {section === 'cryptanalysis' && (
