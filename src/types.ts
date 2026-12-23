@@ -89,11 +89,15 @@ export interface AnalyzedFile {
   detectedFormat: string;
 }
 
+export type StringEncoding = 'ASCII' | 'UTF-16LE' | 'UTF-16BE';
+
 export interface AsciiRun {
   offset: number;
   offsetHex: string;
   text: string;
   length: number;
+  byteLength?: number;
+  encoding?: StringEncoding;
 }
 
 export interface BlockDiffResult {

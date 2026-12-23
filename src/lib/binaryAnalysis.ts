@@ -425,6 +425,8 @@ export function extractAsciiRuns(bytes: Uint8Array, minLength = 6): AsciiRun[] {
           offsetHex: `0x${toHex(start, 4)}`,
           text: current,
           length: current.length,
+          byteLength: current.length,
+          encoding: 'ASCII',
         });
       }
       start = -1;
@@ -438,10 +440,71 @@ export function extractAsciiRuns(bytes: Uint8Array, minLength = 6): AsciiRun[] {
       offsetHex: `0x${toHex(start, 4)}`,
       text: current,
       length: current.length,
+      byteLength: current.length,
+      encoding: 'ASCII',
     });
   }
 
   return runs;
+}
+
+export function extractUtf16Runs(
+  bytes: Uint8Array,
+  minLength = 4,
+  endian: 'le' | 'be' = 'le'
+): AsciiRun[] {
+  const runs: AsciiRun[] = [];
+  const encoding = endian === 'le' ? 'UTF-16LE' : 'UTF-16BE';
+
+  for (const align of [0, 1]) {
+    let start = -1;
+    let current = '';
+
+    for (let i = align; i + 1 < bytes.length; i += 2) {
+      const charByte = endian === 'le' ? bytes[i] : bytes[i + 1];
+      const nullByte = endian === 'le' ? bytes[i + 1] : bytes[i];
+
+      if (nullByte === 0x00 && ((charByte >= 0x20 && charByte <= 0x7e) || charByte === 0x09)) {
+        if (start === -1) start = i;
+        current += String.fromCharCode(charByte);
+      } else {
+        if (current.length >= minLength) {
+          runs.push({
+            offset: start,
+            offsetHex: `0x${toHex(start, 4)}`,
+            text: current,
+            length: current.length,
+            byteLength: current.length * 2,
+            encoding,
+          });
+        }
+        start = -1;
+        current = '';
+      }
+    }
+
+    if (current.length >= minLength) {
+      runs.push({
+        offset: start,
+        offsetHex: `0x${toHex(start, 4)}`,
+        text: current,
+        length: current.length,
+        byteLength: current.length * 2,
+        encoding,
+      });
+    }
+  }
+
+  return runs.sort((a, b) => a.offset - b.offset);
+}
+
+export function extractAllStringRuns(bytes: Uint8Array, minLength = 5): AsciiRun[] {
+  const ascii = extractAsciiRuns(bytes, minLength);
+  const utf16le = extractUtf16Runs(bytes, minLength, 'le');
+  const utf16be = extractUtf16Runs(bytes, minLength, 'be');
+  return [...ascii, ...utf16le, ...utf16be].sort(
+    (a, b) => a.offset - b.offset || (a.encoding ?? 'ASCII').localeCompare(b.encoding ?? 'ASCII')
+  );
 }
 
 export function compareFilesByBlock(a: Uint8Array, b: Uint8Array): BlockDiffResult {

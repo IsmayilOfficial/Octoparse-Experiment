@@ -15,6 +15,7 @@ import {
   generateMarkdownReport,
   toHex,
 } from '../lib/binaryAnalysis';
+import { RegionMapPanel } from './RegionMapPanel';
 
 interface OverviewViewProps {
   files: AnalyzedFile[];
@@ -336,6 +337,9 @@ export function OverviewView({
           </table>
         </div>
       </section>
+
+      {/* Auto-Segmented Binary Region Map & Triage Summary */}
+      <RegionMapPanel files={files} onOpenOffsetInHex={onOpenOffsetInHex} />
 
       {/* Persisted Offset Annotations */}
       <section className="border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
