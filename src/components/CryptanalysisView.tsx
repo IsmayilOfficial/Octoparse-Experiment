@@ -1,6 +1,15 @@
-import { useMemo, useState } from 'react';
-import { Copy, Check, ArrowRight, Download } from 'lucide-react';
-import type { AnalyzedFile } from '../types';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Copy,
+  Check,
+  ArrowRight,
+  Download,
+  ArrowUp,
+  ArrowDown,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import type { AnalyzedFile, SavedRangeBookmark } from '../types';
 import {
   bytesToBase64,
   estimateRepeatingXorKeyLengths,
@@ -12,18 +21,61 @@ import {
   tryDecodeBase64Text,
   xorTransform,
 } from '../lib/cryptanalysis';
-import { bytesToHexString, downloadBytesFile, toHex } from '../lib/binaryAnalysis';
+import {
+  bytesToHexString,
+  computeCrc32Hex,
+  computeEntropy,
+  downloadBytesFile,
+  toHex,
+} from '../lib/binaryAnalysis';
+import {
+  RECIPES_STORAGE_KEY,
+  RECIPE_PRESETS,
+  TRANSFORM_OP_META,
+  runTransformPipeline,
+  type PipelineRunResult,
+  type TransformOp,
+  type TransformStep,
+} from '../lib/transformPipeline';
 
 interface CryptanalysisViewProps {
   files: AnalyzedFile[];
   selectedFileId: string;
+  savedRanges?: SavedRangeBookmark[];
   onSelectFileId: (id: string) => void;
   onOpenOffsetInHex: (fileId: string, offset: number) => void;
+}
+
+const DEFAULT_RECIPE_STEPS: TransformStep[] = [
+  { id: 'step-default-1', op: 'xor', param: '42', enabled: true },
+  { id: 'step-default-2', op: 'reverse', param: '', enabled: true },
+];
+
+function loadSavedRecipeSteps(): TransformStep[] {
+  try {
+    const raw = window.localStorage.getItem(RECIPES_STORAGE_KEY);
+    if (!raw) return DEFAULT_RECIPE_STEPS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_RECIPE_STEPS;
+    const valid = parsed.filter(
+      (item): item is TransformStep =>
+        item &&
+        typeof item.id === 'string' &&
+        typeof item.op === 'string' &&
+        item.op in TRANSFORM_OP_META &&
+        typeof item.param === 'string' &&
+        typeof item.enabled === 'boolean'
+    );
+    return valid.length > 0 ? valid : DEFAULT_RECIPE_STEPS;
+  } catch {
+    return DEFAULT_RECIPE_STEPS;
+  }
 }
 
 export function CryptanalysisView({
   files,
   selectedFileId,
+  savedRanges = [],
   onSelectFileId,
   onOpenOffsetInHex,
 }: CryptanalysisViewProps) {
@@ -37,6 +89,22 @@ export function CryptanalysisView({
   const [repKeyMode, setRepKeyMode] = useState<'hex' | 'ascii'>('hex');
   const [repKeyInput, setRepKeyInput] = useState('41 D7 2D 70');
   const [repScope, setRepScope] = useState<'slice' | 'full'>('slice');
+
+  // Chained transform recipe lab state
+  const [recipeSteps, setRecipeSteps] = useState<TransformStep[]>(() => loadSavedRecipeSteps());
+  const [recipeSource, setRecipeSource] = useState<string>('slice');
+  const [newStepOp, setNewStepOp] = useState<TransformOp>('xor');
+  const [pipelineResult, setPipelineResult] = useState<PipelineRunResult | null>(null);
+  const [pipelineRunning, setPipelineRunning] = useState(false);
+  const [copiedRecipeMode, setCopiedRecipeMode] = useState<'hex' | 'ascii' | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RECIPES_STORAGE_KEY, JSON.stringify(recipeSteps));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [recipeSteps]);
 
   const report = useMemo(() => {
     if (!activeFile) return null;
@@ -87,6 +155,101 @@ export function CryptanalysisView({
     await navigator.clipboard.writeText(base64Encoded);
     setCopiedB64(true);
     window.setTimeout(() => setCopiedB64(false), 1400);
+  };
+
+  const fileSavedRanges = useMemo(
+    () => (activeFile ? savedRanges.filter((r) => r.fileName === activeFile.name) : []),
+    [savedRanges, activeFile]
+  );
+
+  const recipeInputBytes = useMemo(() => {
+    if (!activeFile) return new Uint8Array();
+    if (recipeSource === 'full') return activeFile.bytes;
+    if (recipeSource.startsWith('range:')) {
+      const rid = recipeSource.slice(6);
+      const found = fileSavedRanges.find((r) => r.id === rid);
+      if (found) {
+        const s = Math.max(0, Math.min(activeFile.size - 1, found.startOffset));
+        const e = Math.max(s, Math.min(activeFile.size - 1, found.endOffset));
+        return activeFile.bytes.subarray(s, e + 1);
+      }
+    }
+    return slice;
+  }, [activeFile, recipeSource, fileSavedRanges, slice]);
+
+  const recipeInputStats = useMemo(
+    () => ({
+      size: recipeInputBytes.length,
+      entropy: computeEntropy(recipeInputBytes).entropy,
+      crc32: computeCrc32Hex(recipeInputBytes),
+    }),
+    [recipeInputBytes]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setPipelineRunning(true);
+    runTransformPipeline(recipeInputBytes, recipeSteps)
+      .then((res) => {
+        if (!cancelled) {
+          setPipelineResult(res);
+          setPipelineRunning(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPipelineRunning(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [recipeInputBytes, recipeSteps]);
+
+  const handleAddRecipeStep = () => {
+    const meta = TRANSFORM_OP_META[newStepOp];
+    setRecipeSteps((prev) => [
+      ...prev,
+      {
+        id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        op: newStepOp,
+        param: meta.defaultParam ?? '',
+        enabled: true,
+      },
+    ]);
+  };
+
+  const handleApplyPreset = (presetId: string) => {
+    const preset = RECIPE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setRecipeSteps(
+      preset.steps.map((s, idx) => ({
+        ...s,
+        id: `preset-${preset.id}-${Date.now()}-${idx}`,
+      }))
+    );
+  };
+
+  const handleMoveRecipeStep = (index: number, delta: -1 | 1) => {
+    setRecipeSteps((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  };
+
+  const handleCopyRecipeOutput = async (mode: 'hex' | 'ascii') => {
+    if (!pipelineResult) return;
+    const text =
+      mode === 'hex'
+        ? bytesToHexString(pipelineResult.output)
+        : sliceToPrintableAscii(pipelineResult.output);
+    await navigator.clipboard.writeText(text);
+    setCopiedRecipeMode(mode);
+    window.setTimeout(() => setCopiedRecipeMode(null), 1400);
   };
 
   if (!activeFile || !report) return null;
@@ -604,10 +767,340 @@ export function CryptanalysisView({
               <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 Repeating XOR Output (Hex, first 96 B)
               </div>
-              <pre className="mt-1 max-h-24 overflow-y-auto border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+              <pre className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
                 {bytesToHexString(repDecoded.subarray(0, Math.min(96, repDecoded.length)))}
               </pre>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Chained Transform & Decoding Recipe Lab */}
+      <section className="border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Chained Transform &amp; Decoding Recipe Lab
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Chain bitwise, byte-order, Base64, Hex, and zlib/deflate/gzip operations in sequence
+              with live size, entropy, and CRC32 tracking.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-nowrap">
+            <select
+              value={recipeSource}
+              onChange={(e) => setRecipeSource(e.target.value)}
+              aria-label="Recipe input source"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              <option value="slice">
+                Current Slice (0x{toHex(sliceStart, 4)}, {slice.length} B)
+              </option>
+              <option value="full">
+                Full File ({activeFile.size.toLocaleString()} B)
+              </option>
+              {fileSavedRanges.map((r) => (
+                <option key={r.id} value={`range:${r.id}`}>
+                  ★ {r.name} (0x{toHex(r.startOffset, 4)}–0x{toHex(r.endOffset, 4)})
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              disabled={!pipelineResult || pipelineResult.output.length === 0}
+              onClick={() =>
+                pipelineResult &&
+                downloadBytesFile(`${activeFile.name}.recipe-output.bin`, pipelineResult.output)
+              }
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Save Output .bin
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 divide-y divide-slate-200 dark:divide-slate-800 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+          {/* Left column: Recipe builder + presets */}
+          <div className="space-y-3 p-5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Presets:
+              </span>
+              {RECIPE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleApplyPreset(preset.id)}
+                  className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10.5px] text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:border-blue-700 dark:hover:bg-blue-950/40 dark:hover:text-blue-300"
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={newStepOp}
+                onChange={(e) => setNewStepOp(e.target.value as TransformOp)}
+                aria-label="Operation to add"
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {(Object.keys(TRANSFORM_OP_META) as TransformOp[]).map((op) => (
+                  <option key={op} value={op}>
+                    {TRANSFORM_OP_META[op].label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleAddRecipeStep}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap dark:bg-blue-600 dark:hover:bg-blue-500"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Step
+              </button>
+            </div>
+
+            {recipeSteps.length === 0 ? (
+              <div className="border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                No steps configured. Add an operation or click a preset above.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {recipeSteps.map((step, idx) => {
+                  const meta = TRANSFORM_OP_META[step.op];
+                  const stepResult = pipelineResult?.steps.find((s) => s.stepId === step.id);
+                  return (
+                    <div
+                      key={step.id}
+                      className={`border p-2.5 text-xs transition-colors ${
+                        stepResult?.error
+                          ? 'border-rose-300 bg-rose-50/50 dark:border-rose-800 dark:bg-rose-950/25'
+                          : step.enabled
+                            ? 'border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-950/60'
+                            : 'border-slate-200/70 bg-slate-50/30 opacity-60 dark:border-slate-800/60 dark:bg-slate-950/30'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={step.enabled}
+                          onChange={(e) =>
+                            setRecipeSteps((prev) =>
+                              prev.map((item) =>
+                                item.id === step.id
+                                  ? { ...item, enabled: e.target.checked }
+                                  : item
+                              )
+                            )
+                          }
+                          aria-label={`Enable step ${idx + 1}: ${meta.label}`}
+                          className="h-3.5 w-3.5 rounded border-slate-300 accent-blue-700"
+                        />
+                        <span className="font-mono text-[10.5px] font-semibold text-slate-400">
+                          {idx + 1}.
+                        </span>
+                        <span className="font-medium text-slate-900 dark:text-slate-100">
+                          {meta.label}
+                        </span>
+                        {meta.needsParam && (
+                          <input
+                            type="text"
+                            value={step.param}
+                            onChange={(e) =>
+                              setRecipeSteps((prev) =>
+                                prev.map((item) =>
+                                  item.id === step.id
+                                    ? { ...item, param: e.target.value }
+                                    : item
+                                )
+                              )
+                            }
+                            placeholder={meta.placeholder}
+                            className="w-24 rounded border border-slate-300 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-900 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                          />
+                        )}
+                        <div className="ml-auto flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveRecipeStep(idx, -1)}
+                            className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 disabled:opacity-30 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                            title="Move step up"
+                            aria-label="Move step up"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === recipeSteps.length - 1}
+                            onClick={() => handleMoveRecipeStep(idx, 1)}
+                            className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 disabled:opacity-30 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                            title="Move step down"
+                            aria-label="Move step down"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRecipeSteps((prev) => prev.filter((item) => item.id !== step.id))
+                            }
+                            className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-700 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                            title="Remove step"
+                            aria-label="Remove step"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {stepResult && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-3 pl-6 font-mono text-[10.5px] tabular-nums text-slate-500 dark:text-slate-400">
+                          {stepResult.error ? (
+                            <span className="font-sans text-rose-700 dark:text-rose-400">
+                              {stepResult.error}
+                            </span>
+                          ) : (
+                            <>
+                              <span>
+                                {stepResult.inputSize} → {stepResult.outputSize} B
+                              </span>
+                              <span>H: {stepResult.entropy.toFixed(3)} b/B</span>
+                              <span>CRC: {stepResult.crc32}</span>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 font-mono text-[11px] tabular-nums text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              <span>
+                Input: {recipeInputStats.size} B · H {recipeInputStats.entropy.toFixed(3)} · CRC{' '}
+                {recipeInputStats.crc32}
+              </span>
+              {pipelineRunning && <span className="font-sans text-blue-600">Running…</span>}
+            </div>
+          </div>
+
+          {/* Right column: Final output previews */}
+          <div className="space-y-3 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Pipeline Output{' '}
+                {pipelineResult && (
+                  <span className="font-mono font-normal text-slate-500 dark:text-slate-400">
+                    ({pipelineResult.output.length.toLocaleString()} B
+                    {pipelineResult.hasError ? ' · stopped on error' : ''})
+                  </span>
+                )}
+              </h3>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!pipelineResult || pipelineResult.output.length === 0}
+                  onClick={() => handleCopyRecipeOutput('ascii')}
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  {copiedRecipeMode === 'ascii' ? (
+                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  Copy ASCII
+                </button>
+                <button
+                  type="button"
+                  disabled={!pipelineResult || pipelineResult.output.length === 0}
+                  onClick={() => handleCopyRecipeOutput('hex')}
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  {copiedRecipeMode === 'hex' ? (
+                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  Copy Hex
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Output ASCII Preview (first 256 B)
+              </div>
+              <pre className="mt-1 max-h-28 overflow-y-auto break-all whitespace-pre-wrap border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100">
+                {pipelineResult
+                  ? sliceToPrintableAscii(
+                      pipelineResult.output.subarray(0, Math.min(256, pipelineResult.output.length))
+                    )
+                  : '—'}
+              </pre>
+            </div>
+
+            <div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Output Hex Preview (first 128 B)
+              </div>
+              <pre className="mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap break-words border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+                {pipelineResult
+                  ? bytesToHexString(
+                      pipelineResult.output.subarray(0, Math.min(128, pipelineResult.output.length))
+                    )
+                  : '—'}
+              </pre>
+            </div>
+
+            {pipelineResult && pipelineResult.steps.length > 0 && (
+              <div>
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Step-by-Step Readout
+                </div>
+                <div className="mt-1 overflow-x-auto border border-slate-200 dark:border-slate-800">
+                  <table className="w-full border-collapse font-mono text-[11px] tabular-nums">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-left text-[10px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                        <th className="px-2.5 py-1.5">Step</th>
+                        <th className="px-2.5 py-1.5 text-right">Size Δ</th>
+                        <th className="px-2.5 py-1.5 text-right">Entropy</th>
+                        <th className="px-2.5 py-1.5 text-right">CRC32</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                      {pipelineResult.steps.map((s, idx) => (
+                        <tr key={s.stepId}>
+                          <td className="px-2.5 py-1 text-slate-800 dark:text-slate-200">
+                            {idx + 1}. {s.label}
+                          </td>
+                          <td
+                            className={`px-2.5 py-1 text-right ${
+                              s.error
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-slate-600 dark:text-slate-400'
+                            }`}
+                          >
+                            {s.error ? 'ERR' : `${s.inputSize}→${s.outputSize}`}
+                          </td>
+                          <td className="px-2.5 py-1 text-right text-slate-700 dark:text-slate-300">
+                            {s.entropy.toFixed(3)}
+                          </td>
+                          <td className="px-2.5 py-1 text-right text-slate-500 dark:text-slate-400">
+                            {s.crc32}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>

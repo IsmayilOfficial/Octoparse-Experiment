@@ -6,21 +6,23 @@ import {
   ArrowRight,
   Download,
 } from 'lucide-react';
-import type { AnalyzedFile } from '../types';
+import type { AnalyzedFile, SavedRangeBookmark } from '../types';
 import { compareFilesByBlock, downloadTextFile, toHex } from '../lib/binaryAnalysis';
 import { computePairDeepStats } from '../lib/diffStats';
+import { RangeComparePanel } from './RangeComparePanel';
 
 interface BinaryDiffViewProps {
   files: AnalyzedFile[];
   fileAId: string;
   fileBId: string;
+  savedRanges?: SavedRangeBookmark[];
   onSelectFileAId: (id: string) => void;
   onSelectFileBId: (id: string) => void;
   onSwapPair: () => void;
   onOpenOffsetInHex: (fileId: string, offset: number, endOffset?: number) => void;
 }
 
-type DiffViewMode = 'hex' | 'blocks';
+type DiffViewMode = 'hex' | 'blocks' | 'ranges';
 
 const BYTES_PER_ROW = 16;
 const ROWS_PER_PAGE = 32;
@@ -42,6 +44,7 @@ export function BinaryDiffView({
   files,
   fileAId,
   fileBId,
+  savedRanges = [],
   onSelectFileAId,
   onSelectFileBId,
   onSwapPair,
@@ -316,6 +319,17 @@ export function BinaryDiffView({
             >
               16B Block Table
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('ranges')}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                viewMode === 'ranges'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-slate-100'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              Range Compare
+            </button>
           </div>
           <button
             type="button"
@@ -429,7 +443,15 @@ export function BinaryDiffView({
         </div>
       </div>
 
-      {viewMode === 'hex' ? (
+      {viewMode === 'ranges' ? (
+        <RangeComparePanel
+          files={files}
+          savedRanges={savedRanges}
+          defaultFileAId={fileA.id}
+          defaultFileBId={fileB.id}
+          onOpenOffsetInHex={onOpenOffsetInHex}
+        />
+      ) : viewMode === 'hex' ? (
         <section className="space-y-3">
           {/* Synchronized Hex Diff toolbar */}
           <div className="flex flex-col gap-3 border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 lg:flex-row lg:items-center lg:justify-between">

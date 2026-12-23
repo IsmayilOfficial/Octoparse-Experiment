@@ -788,6 +788,7 @@ export function App() {
                   <CryptanalysisView
                     files={files}
                     selectedFileId={selectedFileId}
+                    savedRanges={savedRanges}
                     onSelectFileId={setSelectedFileId}
                     onOpenOffsetInHex={handleOpenOffsetInHex}
                   />
@@ -808,6 +809,7 @@ export function App() {
                     files={files}
                     fileAId={selectedFileId}
                     fileBId={compareFileId}
+                    savedRanges={savedRanges}
                     onSelectFileAId={setSelectedFileId}
                     onSelectFileBId={setCompareFileId}
                     onSwapPair={handleSwapPair}
